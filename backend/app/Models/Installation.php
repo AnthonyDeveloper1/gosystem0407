@@ -1,0 +1,137 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Installation extends Model
+{
+    public const TURNOS = ['manana', 'tarde', 'todo_el_dia', 'coordinar'];
+
+    public const PRIORIDADES = ['normal', 'alta', 'urgente'];
+
+    public const DURACIONES_ESTIMADAS = ['1_hora', '2_horas', '3_horas', 'dificil_sin_estimar'];
+
+    /** Instalación terminada en campo (técnico) o activada en central (MikroTik). */
+    public const ESTADOS_ALTA_CLIENTE_ACTIVO = ['finalizado', 'completado'];
+
+    protected $fillable = [
+        'client_id',
+        'user_id',
+        'tecnico_id',
+        'fecha',
+        'fecha_programada_instalacion',
+        'turno_instalacion',
+        'prioridad_instalacion',
+        'duracion_estimada_instalacion',
+        'referencia_instalacion',
+        'observacion_instalacion',
+        'hora_inicio',
+        'hora_fin',
+        'duracion',
+        'estado',
+        'notas',
+        'wizard_data',
+        'comentario_final',
+        'latitud_instalacion',
+        'longitud_instalacion',
+        'codigo_informado',
+        'instalado_at',
+        'finalized_at',
+        'finalized_by_id',
+        'error_mikrotik',
+        'smartolt_sn',
+        'smartolt_olt_id',
+        'smartolt_olt_name',
+        'smartolt_board',
+        'smartolt_port',
+        'smartolt_pon_type',
+        'smartolt_onu_type',
+        'smartolt_status',
+        'smartolt_authorized_at',
+        'smartolt_authorization_response',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'fecha'                        => 'date',
+            'fecha_programada_instalacion' => 'date',
+            'wizard_data'                  => 'array',
+            'instalado_at'                 => 'datetime',
+            'finalized_at'                    => 'datetime',
+            'smartolt_authorized_at'          => 'datetime',
+            'smartolt_authorization_response' => 'array',
+        ];
+    }
+
+    public function client(): BelongsTo
+    {
+        return $this->belongsTo(Client::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function tecnico(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'tecnico_id');
+    }
+
+    public function finalizedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'finalized_by_id');
+    }
+
+    public static function estadoOperativoLabel(?string $estado): string
+    {
+        return match ($estado) {
+            'pendiente'   => 'Pendiente',
+            'en_camino'   => 'En camino',
+            'en_proceso'  => 'En proceso',
+            'observado'   => 'Observado',
+            'finalizado'  => 'Finalizado',
+            'completado'  => 'Completada',
+            default       => ucfirst(str_replace('_', ' ', (string) $estado)),
+        };
+    }
+
+    public function fechaProgramada(): ?\Illuminate\Support\Carbon
+    {
+        return $this->fecha_programada_instalacion ?? $this->fecha;
+    }
+
+    public static function turnoLabel(?string $turno): string
+    {
+        return match ($turno) {
+            'manana'       => 'Mañana',
+            'tarde'        => 'Tarde',
+            'todo_el_dia'  => 'Todo el día',
+            'coordinar'    => 'Coordinar con cliente',
+            default        => 'Coordinar con cliente',
+        };
+    }
+
+    public static function prioridadLabel(?string $prioridad): string
+    {
+        return match ($prioridad) {
+            'alta'    => 'Alta',
+            'urgente' => 'Urgente',
+            default   => 'Normal',
+        };
+    }
+
+    public static function duracionEstimadaLabel(?string $duracion): string
+    {
+        return match ($duracion) {
+            '1_hora'              => '1 hora',
+            '2_horas'             => '2 horas',
+            '3_horas'             => '3 horas',
+            'dificil_sin_estimar' => 'Difícil / sin estimar',
+            default               => '—',
+        };
+    }
+}

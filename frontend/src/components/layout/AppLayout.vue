@@ -1,0 +1,88 @@
+<script setup>
+import { onMounted, ref } from 'vue'
+import Sidebar from './Sidebar.vue'
+import Topbar from './Topbar.vue'
+import { useBrandingStore } from '@/store/branding'
+
+const sidebarOpen = ref(false)
+const brandingStore = useBrandingStore()
+
+onMounted(() => {
+  brandingStore.loadBranding()
+})
+</script>
+
+<template>
+  <div class="isp-shell">
+    <Transition name="fade">
+      <div
+        v-if="sidebarOpen"
+        class="isp-shell__overlay fixed inset-0 z-30 bg-black/50 lg:hidden"
+        @click="sidebarOpen = false"
+      />
+    </Transition>
+
+    <Sidebar :open="sidebarOpen" @close="sidebarOpen = false" />
+
+    <div class="isp-shell__main">
+      <Topbar @toggle-sidebar="sidebarOpen = !sidebarOpen" />
+      <main class="isp-shell__content">
+        <RouterView v-slot="{ Component }">
+          <Transition name="page" mode="out-in">
+            <component :is="Component" />
+          </Transition>
+        </RouterView>
+      </main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.isp-shell {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--isp-page-bg);
+}
+
+.isp-shell__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.isp-shell__content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--app-main-padding-block) var(--app-main-padding-inline);
+  background: var(--isp-page-bg);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s;
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+.page-enter-active,
+.page-leave-active {
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.page-leave-to {
+  opacity: 0;
+}
+</style>

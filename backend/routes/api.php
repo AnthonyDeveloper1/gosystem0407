@@ -1,0 +1,270 @@
+<?php
+
+use App\Http\Controllers\ActiveClientController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BackupController;
+use App\Http\Controllers\BrandingController;
+use App\Http\Controllers\BillingController;
+use App\Http\Controllers\ClientController;
+use App\Http\Controllers\ClientEvidenceController;
+use App\Http\Controllers\CrmWhatsappSettingsController;
+use App\Http\Controllers\MessageTemplateController;
+use App\Http\Controllers\CutSettingsController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\InstallationController;
+use App\Http\Controllers\InstallationSmartoltController;
+use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\IpPoolAddressController;
+use App\Http\Controllers\IpPoolController;
+use App\Http\Controllers\PonNetworkMappingController;
+use App\Http\Controllers\PppoePlanController;
+use App\Http\Controllers\SalesGoalSettingsController;
+use App\Http\Controllers\SalesProspectController;
+use App\Http\Controllers\SalesRiskClientController;
+use App\Http\Controllers\SettingsController;
+use App\Http\Controllers\SmartoltController;
+use App\Http\Controllers\SmartoltSettingController;
+use App\Http\Controllers\TechnicianPortalController;
+use App\Http\Controllers\UserController;
+use App\Http\Controllers\ZoneController;
+use Illuminate\Support\Facades\Route;
+
+/*
+|--------------------------------------------------------------------------
+| API Routes — GO Systems & Technology (base)
+|--------------------------------------------------------------------------
+*/
+
+Route::post('/login', [AuthController::class, 'login']);
+
+Route::middleware('auth:sanctum')->group(function () {
+
+    Route::post('/logout', [AuthController::class, 'logout']);
+    Route::get('/me', [AuthController::class, 'me']);
+    Route::put('/me', [AuthController::class, 'updateProfile']);
+    Route::put('/me/dni', [AuthController::class, 'updateDni']);
+    Route::put('/me/password', [AuthController::class, 'updatePassword']);
+
+    Route::get('/app-config', [SettingsController::class, 'publicConfig']);
+    Route::get('/branding', [BrandingController::class, 'show']);
+
+    Route::middleware('role:vendedora,admin,supervisor,atencion_cliente')->group(function () {
+        Route::get('evidence/capabilities', [ClientEvidenceController::class, 'capabilities']);
+        Route::get('clients/lookup-by-documento', [ClientController::class, 'lookupByDocumento']);
+        Route::get('/reniec/{dni}', [SettingsController::class, 'reniec'])
+            ->middleware('throttle:20,1');
+    });
+
+    Route::middleware('role:vendedora,admin,supervisor,atencion_cliente')->prefix('ventas')->group(function () {
+        Route::get('catalog', [SalesProspectController::class, 'catalog']);
+        Route::get('prospectos/resumen', [SalesProspectController::class, 'summary']);
+        Route::get('prospectos', [SalesProspectController::class, 'index']);
+        Route::get('prospectos/{prospect}', [SalesProspectController::class, 'show']);
+        Route::get('metas/avance', [SalesGoalSettingsController::class, 'progress']);
+    });
+
+    Route::middleware('role:vendedora,admin,supervisor')->prefix('ventas')->group(function () {
+        Route::post('prospectos', [SalesProspectController::class, 'store']);
+        Route::post('prospectos/{prospect}/evidence', [SalesProspectController::class, 'storeEvidence']);
+    });
+
+    Route::middleware('role:vendedora')->group(function () {
+        Route::get('sales/risk-clients', [SalesRiskClientController::class, 'index']);
+    });
+
+    Route::middleware('role:admin,supervisor,atencion_cliente')->prefix('ventas')->group(function () {
+        Route::get('prospectos/{prospect}/alta', [SalesProspectController::class, 'showForAlta']);
+        Route::post('prospectos/{prospect}/iniciar-registro', [SalesProspectController::class, 'startRegistration']);
+        Route::post('prospectos/{prospect}/cancelar-registro', [SalesProspectController::class, 'cancelRegistration']);
+        Route::post('prospectos/{prospect}/validar', [SalesProspectController::class, 'validateProspect']);
+    });
+
+    Route::middleware('role:tecnico')->prefix('tecnico')->group(function () {
+        Route::get('resumen', [TechnicianPortalController::class, 'summary']);
+        Route::get('evidence/capabilities', [ClientEvidenceController::class, 'capabilities']);
+    });
+
+    Route::middleware('role:admin,supervisor,atencion_cliente,tecnico')->group(function () {
+        Route::get('clients', [ClientController::class, 'index']);
+        Route::get('clients/catalog', [ClientController::class, 'catalog']);
+        Route::get('clients/{client}/evidence', [ClientEvidenceController::class, 'index']);
+        Route::post('clients/{client}/evidence', [ClientEvidenceController::class, 'store']);
+
+        Route::get('instalaciones/summary', [InstallationController::class, 'summary']);
+        Route::get('instalaciones/{client}', [InstallationController::class, 'show']);
+        Route::post('instalaciones/{client}/iniciar', [InstallationController::class, 'iniciar']);
+        Route::put('instalaciones/{client}/paso-1', [InstallationController::class, 'paso1']);
+        Route::put('instalaciones/{client}/paso-2', [InstallationController::class, 'paso2']);
+        Route::put('instalaciones/{client}/paso-3', [InstallationController::class, 'paso3']);
+        Route::put('instalaciones/{client}/paso-4', [InstallationController::class, 'paso4']);
+        Route::post('instalaciones/{client}/en-camino', [InstallationController::class, 'enCamino']);
+        Route::post('instalaciones/{client}/observar', [InstallationController::class, 'observar']);
+        Route::post('instalaciones/{client}/finalizar-campo', [InstallationController::class, 'finalizarCampo']);
+
+        Route::prefix('instalaciones/{installation}/smartolt')->group(function () {
+            Route::get('pending-onus', [InstallationSmartoltController::class, 'pendingOnus']);
+            Route::post('link-onu', [InstallationSmartoltController::class, 'linkOnu']);
+            Route::post('authorize-onu', [InstallationSmartoltController::class, 'authorizeOnu']);
+        });
+    });
+
+    Route::middleware('role:admin,supervisor,atencion_cliente')->group(function () {
+        Route::get('/dashboard', DashboardController::class);
+        Route::get('/dashboard/resumen', DashboardController::class);
+        Route::get('clientes/por-documento/{documento}/servicios', [ClientController::class, 'serviciosPorDocumento']);
+        Route::get('clients/ip-pools/{ip_pool}/addresses-disponibles', [ClientController::class, 'poolAddressesDisponibles']);
+        Route::get('clients/ip-pools/{ip_pool}/siguiente-ip', [ClientController::class, 'siguienteIp']);
+        Route::post('clients/pre-alta', [ClientController::class, 'storePreAlta']);
+
+        Route::delete('clients/{client}/evidence/{evidence}', [ClientEvidenceController::class, 'destroy']);
+
+        Route::delete('instalaciones/{installation}/delete-with-client', [InstallationController::class, 'deleteWithClient'])
+            ->middleware('role:admin,supervisor');
+        Route::delete('instalaciones/clientes/{client}/delete-with-client', [InstallationController::class, 'deleteWithClientByClient'])
+            ->middleware('role:admin,supervisor');
+        Route::post('instalaciones/delete-all-with-clients', [InstallationController::class, 'deleteAllWithClients'])
+            ->middleware('role:admin,supervisor');
+        Route::post('instalaciones/{client}/completar', [InstallationController::class, 'completar']);
+        Route::delete('instalaciones/{client}', [InstallationController::class, 'destroy']);
+
+        Route::get('clientes-activos/mapa', [ActiveClientController::class, 'mapa']);
+        Route::get('clientes-activos/conexiones', [ActiveClientController::class, 'conexiones']);
+        Route::get('clientes-activos', [ActiveClientController::class, 'index']);
+        Route::get('clientes-activos/{client}', [ActiveClientController::class, 'show']);
+        Route::get('clientes-activos/{client}/ip-pools/{ip_pool}/addresses', [ActiveClientController::class, 'poolAddresses']);
+        Route::put('clientes-activos/{client}/servicio', [ActiveClientController::class, 'updateServicio']);
+        Route::put('clientes-activos/{client}/coordenadas', [ActiveClientController::class, 'updateCoordenadas']);
+        Route::post('clientes-activos/{client}/liberar-ip', [ActiveClientController::class, 'liberarIp']);
+        Route::post('clientes-activos/{client}/cancelar', [ActiveClientController::class, 'cancelar']);
+
+        Route::get('facturas', [InvoiceController::class, 'index']);
+        Route::get('facturas/{invoice}', [InvoiceController::class, 'show']);
+        Route::post('facturas/{invoice}/pagar', [InvoiceController::class, 'pagar']);
+
+        Route::get('facturacion/configuracion', [BillingController::class, 'getConfig']);
+        Route::get('facturacion/ciclos', [BillingController::class, 'cycles']);
+    });
+
+    Route::middleware('role:vendedora,admin,supervisor,atencion_cliente')->group(function () {
+        Route::get('zones/select', [ZoneController::class, 'select']);
+    });
+
+    Route::middleware('role:admin,supervisor,atencion_cliente')->group(function () {
+        Route::get('zones', [ZoneController::class, 'index']);
+        Route::get('zones/{zone}', [ZoneController::class, 'show']);
+    });
+
+    Route::middleware('role:admin,supervisor')->group(function () {
+        Route::post('zones', [ZoneController::class, 'store']);
+        Route::put('zones/{zone}', [ZoneController::class, 'update']);
+        Route::delete('zones/{zone}', [ZoneController::class, 'destroy']);
+        Route::patch('zones/{zone}/toggle-status', [ZoneController::class, 'toggleStatus']);
+    });
+
+    Route::middleware('role:admin,supervisor')->group(function () {
+        Route::post('clientes-activos/{client}/suspender', [ActiveClientController::class, 'suspender']);
+        Route::post('clientes-activos/{client}/reactivar', [ActiveClientController::class, 'reactivar']);
+        Route::delete('clientes-activos/{client}/eliminar-sistema-mikrotik', [ActiveClientController::class, 'eliminarSistemaMikrotik']);
+        Route::post('clientes-activos/{client}/test-mikrotik', [ActiveClientController::class, 'testMikrotik']);
+        Route::post('clientes-activos/{client}/actualizar-pppoe', [ActiveClientController::class, 'actualizarPppoe']);
+
+        Route::post('facturacion/simular-ciclo', [BillingController::class, 'simulateCycle']);
+    });
+
+    Route::middleware('role:admin,supervisor')->prefix('settings')->group(function () {
+        Route::get('smartolt', [SmartoltSettingController::class, 'show']);
+        Route::post('smartolt', [SmartoltSettingController::class, 'update']);
+        Route::post('smartolt/test-connection', [SmartoltSettingController::class, 'testConnection']);
+    });
+
+    Route::middleware('role:admin,supervisor,tecnico,atencion_cliente')->prefix('smartolt')->group(function () {
+        Route::get('pending-onus', [SmartoltController::class, 'pendingOnus']);
+        Route::get('authorization-presets', [SmartoltController::class, 'authorizationPresets']);
+    });
+
+    Route::middleware('role:admin,supervisor')->prefix('smartolt')->group(function () {
+        Route::get('dashboard', [SmartoltController::class, 'dashboard']);
+        Route::get('summary', [SmartoltController::class, 'summary']);
+        Route::get('configured-onus', [SmartoltController::class, 'configuredOnus']);
+        Route::get('unauthorized-onus', [SmartoltController::class, 'unauthorizedOnus']);
+        Route::post('pending-onus/{sn}/authorize', [SmartoltController::class, 'authorizePendingOnu']);
+    });
+
+    Route::middleware('role:admin,supervisor')->group(function () {
+        Route::get('ajustes/metas-ventas', [SalesGoalSettingsController::class, 'show']);
+        Route::put('ajustes/metas-ventas', [SalesGoalSettingsController::class, 'update'])->middleware('role:admin');
+
+        Route::get('ajustes/crm-whatsapp/status', [CrmWhatsappSettingsController::class, 'status']);
+
+        Route::get('ajustes/message-templates', [MessageTemplateController::class, 'index']);
+        Route::get('ajustes/message-templates/{messageTemplate}', [MessageTemplateController::class, 'show']);
+
+        Route::put('facturacion/configuracion', [BillingController::class, 'updateConfig'])->middleware('role:admin');
+        Route::post('facturacion/configuracion/restaurar', [BillingController::class, 'restoreConfig'])->middleware('role:admin');
+        Route::post('facturacion/ciclos', [BillingController::class, 'storeBillingCycle'])->middleware('role:admin');
+        Route::put('facturacion/ciclos/{billingCycle}', [BillingController::class, 'updateBillingCycle'])->middleware('role:admin');
+        Route::delete('facturacion/ciclos/{billingCycle}', [BillingController::class, 'destroyBillingCycle'])->middleware('role:admin');
+        Route::post('facturacion/generar-periodo', [BillingController::class, 'generatePeriod'])->middleware('role:admin');
+        Route::post('facturacion/procesar-ahora', [BillingController::class, 'processNow'])->middleware('role:admin');
+        Route::post('facturas/{invoice}/anular', [InvoiceController::class, 'anular'])->middleware('role:admin');
+    });
+
+    Route::middleware('role:admin,supervisor')->group(function () {
+        Route::apiResource('pon-network-mappings', PonNetworkMappingController::class)->except(['create', 'edit']);
+    });
+
+    Route::middleware('role:admin')->group(function () {
+        Route::apiResource('ip-pools', IpPoolController::class);
+        Route::get('ip-pools/{ip_pool}/addresses', [IpPoolController::class, 'addresses']);
+        Route::get('ip-pools/{ip_pool}/addresses/disponibles', [IpPoolController::class, 'addressesDisponibles']);
+        Route::get('ip-pools/{ip_pool}/siguiente-ip', [IpPoolController::class, 'siguienteIp']);
+
+        Route::patch('ip-pool-addresses/{ip_pool_address}/reservar', [IpPoolAddressController::class, 'reservar']);
+        Route::patch('ip-pool-addresses/{ip_pool_address}/liberar', [IpPoolAddressController::class, 'liberar']);
+        Route::patch('ip-pool-addresses/{ip_pool_address}/ocupar', [IpPoolAddressController::class, 'ocupar']);
+        Route::patch('ip-pool-addresses/{ip_pool_address}', [IpPoolAddressController::class, 'update']);
+
+        Route::apiResource('pppoe-plans', PppoePlanController::class);
+    });
+
+    Route::middleware('role:admin')->prefix('admin')->group(function () {
+        Route::get('settings', [SettingsController::class, 'index']);
+        Route::post('settings', [SettingsController::class, 'update']);
+        Route::post('settings/test-reniec', [SettingsController::class, 'testReniec']);
+        Route::delete('settings/reniec-token', [SettingsController::class, 'clearToken']);
+
+        Route::get('crm-whatsapp', [CrmWhatsappSettingsController::class, 'show']);
+        Route::put('crm-whatsapp', [CrmWhatsappSettingsController::class, 'update']);
+        Route::post('crm-whatsapp/test', [CrmWhatsappSettingsController::class, 'test']);
+
+        Route::post('message-templates', [MessageTemplateController::class, 'store']);
+        Route::put('message-templates/{messageTemplate}', [MessageTemplateController::class, 'update']);
+        Route::patch('message-templates/{messageTemplate}/active', [MessageTemplateController::class, 'toggleActive']);
+        Route::post('message-templates/{messageTemplate}/preview', [MessageTemplateController::class, 'preview']);
+        Route::post('message-templates/{messageTemplate}/test-send', [MessageTemplateController::class, 'sendTest']);
+
+        Route::get('routers', [SettingsController::class, 'routers']);
+        Route::post('routers', [SettingsController::class, 'storeRouter']);
+        Route::put('routers/{router}', [SettingsController::class, 'updateRouter']);
+        Route::delete('routers/{router}', [SettingsController::class, 'destroyRouter']);
+        Route::post('routers/{router}/test', [SettingsController::class, 'testRouter']);
+        Route::get('routers/{router}/ppp-profiles', [PppoePlanController::class, 'pppProfiles']);
+
+        Route::get('corte/configuracion', [CutSettingsController::class, 'show']);
+        Route::put('corte/configuracion', [CutSettingsController::class, 'update']);
+        Route::post('corte/generar-script', [CutSettingsController::class, 'generateScript']);
+        Route::post('corte/comando-prueba', [CutSettingsController::class, 'testCommands']);
+
+        Route::apiResource('users', UserController::class);
+
+        Route::prefix('backup')->group(function () {
+            Route::get('config', [BackupController::class, 'getConfig']);
+            Route::post('config', [BackupController::class, 'saveConfig']);
+            Route::post('run', [BackupController::class, 'runBackup']);
+            Route::get('logs', [BackupController::class, 'getLogs']);
+        });
+
+        Route::post('branding/sidebar-cover', [BrandingController::class, 'updateSidebarCover']);
+        Route::delete('branding/sidebar-cover', [BrandingController::class, 'removeSidebarCover']);
+    });
+});

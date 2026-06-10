@@ -1,0 +1,1015 @@
+<script setup>
+import { ref, reactive, computed, onMounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import ModuleHeader from '@/components/ui/ModuleHeader.vue'
+import InstallationActionsMenu from '@/components/instalaciones/InstallationActionsMenu.vue'
+import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
+import installationsApi from '@/services/installations'
+import { useAuthStore } from '@/store/auth'
+import { formatDateLima } from '@/utils/dateFormat'
+
+const route = useRoute()
+const router = useRouter()
+const auth = useAuthStore()
+
+const tecnicoMode = computed(() => Boolean(route.meta.tecnicoMode))
+const listBasePath = computed(() => (tecnicoMode.value ? '/tecnico/instalaciones' : '/instalaciones'))
+const canAdminPurge = computed(() => !tecnicoMode.value && (auth.isAdmin || auth.isSupervisor))
+const DELETE_ALL_PHRASE = 'ELIMINAR TODO'
+
+const rows = ref([])
+const pendingSummary = ref({ pendientes_count: 0, items: [] })
+const loading = ref(true)
+const error = ref('')
+const infoMsg = ref('')
+const showFilters = ref(true)
+const selectedIds = ref(new Set())
+const modal = ref(null)
+const actionLoading = ref(false)
+
+const search = ref('')
+const filterTecnico = ref('')
+const filterTecnologia = ref('')
+const periodFilter = ref('todos')
+const dateFrom = ref('')
+const dateTo = ref('')
+
+const atenderForm = reactive({
+  factibilidad: 'pendiente',
+  cobertura: false,
+  tecnico: '',
+  fecha: '',
+  hora_inicio: '09:00',
+  hora_fin: '11:00',
+  notas: '',
+})
+
+const reprogramarForm = reactive({ fecha: '', hora_inicio: '09:00', hora_fin: '11:00', motivo: '' })
+const rechazarForm = reactive({ motivo: '' })
+const cancelarForm = reactive({ confirmado: false, motivo: '' })
+
+const periodOptions = [
+  { value: 'todos', label: 'Todos' },
+  { value: 'hoy', label: 'Hoy' },
+  { value: 'semana', label: 'Esta semana' },
+  { value: 'mes', label: 'Este mes' },
+  { value: '7d', label: 'Últimos 7 días' },
+  { value: '30d', label: 'Últimos 30 días' },
+  { value: 'sin_programar', label: 'Sin programar' },
+  { value: 'rango', label: 'Rango' },
+]
+
+const ACTION_ICONS = {
+  ficha: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>',
+  atender: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5"/></svg>',
+  reprogramar: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>',
+  rechazar: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>',
+  cancelar: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>',
+  eliminar: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>',
+  bloqueada: '<svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>',
+}
+
+function menuItem(key, label, tone) {
+  return { key, label, tone, icon: ACTION_ICONS[key] ?? '' }
+}
+
+const INSTALLATION_ESTADO_LABELS = {
+  pendiente: 'Pendiente',
+  en_camino: 'En camino',
+  en_proceso: 'En proceso',
+  observado: 'Observado',
+  finalizado: 'Finalizado',
+  completado: 'Completada',
+}
+
+function displayEstado(row) {
+  if (row.estado === 'rechazada') return 'Rechazada'
+  if (row.estado === 'cancelada') return 'Cancelada'
+
+  const inst = row.installation
+  if (inst?.estado && INSTALLATION_ESTADO_LABELS[inst.estado]) {
+    return INSTALLATION_ESTADO_LABELS[inst.estado]
+  }
+  if (inst?.estado_label) return inst.estado_label
+
+  if (row.estado === 'instalada' || row.estado === 'activo') return 'Instalada'
+  if (row.estado === 'programada') return 'Programada'
+  if ((inst?.fecha_programada || inst?.fecha) && row.estado === 'pendiente_instalacion') return 'Programada'
+
+  return 'Pendiente'
+}
+
+function estadoTone(row) {
+  const map = {
+    Pendiente: 'pendiente',
+    Programada: 'programada',
+    'En camino': 'en_camino',
+    'En proceso': 'en_proceso',
+    Observado: 'observado',
+    Finalizado: 'finalizado',
+    Instalada: 'instalada',
+    Completada: 'completada',
+    Rechazada: 'rechazada',
+    Cancelada: 'cancelada',
+  }
+  return map[displayEstado(row)] ?? 'neutral'
+}
+
+function isOperativo(row) {
+  const e = displayEstado(row)
+  return e === 'Pendiente' || e === 'Programada'
+}
+
+function isCompletedInstallation(row) {
+  const e = displayEstado(row)
+  return ['Instalada', 'Completada', 'Finalizado'].includes(e)
+}
+
+function getMenuSections(row) {
+  const e = displayEstado(row)
+
+  if (tecnicoMode.value) {
+    if (['Instalada', 'Completada', 'Finalizado'].includes(e)) {
+      return [{ title: 'Gestión', items: [menuItem('ficha', 'Ver detalle', 'ficha')] }]
+    }
+    return [{
+      title: 'Gestión',
+      items: [
+        menuItem('ficha', 'Ver detalle', 'ficha'),
+        menuItem('atender', e === 'Pendiente' || e === 'Programada' ? 'Atender' : 'Continuar', 'atender'),
+      ],
+    }]
+  }
+
+  if (e === 'Finalizado') {
+    return [{
+      title: 'Gestión',
+      items: [
+        menuItem('ficha', 'Ficha', 'ficha'),
+        menuItem('atender', 'Completar activación', 'atender'),
+      ],
+    }]
+  }
+
+  if (['En camino', 'En proceso', 'Observado'].includes(e)) {
+    return [{
+      title: 'Gestión',
+      items: [menuItem('ficha', 'Ficha', 'ficha')],
+    }]
+  }
+
+  if (e === 'Instalada' || e === 'Completada') {
+    return [{
+      title: 'Gestión',
+      items: [
+        menuItem('ficha', 'Ficha', 'ficha'),
+        { key: 'bloqueada', label: 'Bloqueada', tone: 'muted', disabled: true, icon: ACTION_ICONS.bloqueada },
+      ],
+    }]
+  }
+
+  if (e === 'Rechazada' || e === 'Cancelada') {
+    return [
+      { title: 'Gestión', items: [menuItem('ficha', 'Ficha', 'ficha')] },
+      { title: 'Peligro', items: [menuItem('eliminar', 'Eliminar', 'eliminar')] },
+    ]
+  }
+
+  return [
+    {
+      title: 'Gestión',
+      items: [
+        menuItem('ficha', 'Ficha', 'ficha'),
+        menuItem('atender', 'Atender', 'atender'),
+        menuItem('reprogramar', 'Reprogramar', 'neutral'),
+      ],
+    },
+    {
+      title: 'Decisión',
+      items: [
+        menuItem('rechazar', 'Rechazar', 'rechazar'),
+        menuItem('cancelar', 'Cancelar', 'cancelar'),
+      ],
+    },
+    {
+      title: 'Peligro',
+      items: [menuItem('eliminar', 'Eliminar', 'eliminar')],
+    },
+  ]
+}
+
+function onToolbarAction(actionKey) {
+  if (!selectedRow.value || actionKey === 'bloqueada') return
+  openAction(actionKey, selectedRow.value)
+}
+
+function parseDate(value) {
+  if (!value) return null
+  const d = new Date(value.includes('T') ? value : `${value}T12:00:00`)
+  return Number.isNaN(d.getTime()) ? null : d
+}
+
+function startOfDay(d) {
+  const x = new Date(d)
+  x.setHours(0, 0, 0, 0)
+  return x
+}
+
+function rowDate(row) {
+  const inst = row.installation
+  return parseDate(inst?.fecha_programada ?? inst?.fecha) ?? parseDate(row.created_at)
+}
+
+function matchesPeriod(row) {
+  const d = rowDate(row)
+  if (!d && periodFilter.value === 'sin_programar') return true
+  if (!d) return periodFilter.value === 'todos' || periodFilter.value === 'sin_programar'
+
+  const today = startOfDay(new Date())
+  const diffDays = Math.floor((today - startOfDay(d)) / 86400000)
+
+  switch (periodFilter.value) {
+    case 'todos': return true
+    case 'hoy': return diffDays === 0
+    case 'semana': {
+      const weekStart = new Date(today)
+      weekStart.setDate(today.getDate() - today.getDay())
+      return d >= weekStart
+    }
+    case 'mes':
+      return d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear()
+    case '7d': return diffDays >= 0 && diffDays <= 6
+    case '30d': return diffDays >= 0 && diffDays <= 29
+    case 'sin_programar': return !(row.installation?.fecha_programada ?? row.installation?.fecha)
+    case 'rango': {
+      const from = dateFrom.value ? parseDate(dateFrom.value) : null
+      const to = dateTo.value ? parseDate(dateTo.value) : null
+      if (from && d < startOfDay(from)) return false
+      if (to) {
+        const end = startOfDay(to)
+        end.setHours(23, 59, 59, 999)
+        if (d > end) return false
+      }
+      return Boolean(from || to)
+    }
+    default: return true
+  }
+}
+
+const tecnicos = computed(() => {
+  const names = new Set(['Sin asignar'])
+  rows.value.forEach((r) => {
+    const name = r.installation?.tecnico?.name
+    if (name) names.add(name)
+  })
+  return [...names].sort((a, b) => (a === 'Sin asignar' ? -1 : a.localeCompare(b)))
+})
+
+const filteredRows = computed(() => {
+  const q = search.value.trim().toLowerCase()
+  return rows.value.filter((row) => {
+    if (q) {
+      const haystack = [row.nombre_razon_social, row.documento, row.telefono_1, row.codigo].join(' ').toLowerCase()
+      if (!haystack.includes(q)) return false
+    }
+    if (filterTecnico.value && row.installation?.tecnico?.name !== filterTecnico.value) return false
+    if (filterTecnologia.value && row.tecnologia !== filterTecnologia.value) return false
+    if (!matchesPeriod(row)) return false
+    return true
+  })
+})
+
+const stats = computed(() => {
+  const base = filteredRows.value
+  const today = startOfDay(new Date())
+  return {
+    total: base.length,
+    pendientes: base.filter((r) => displayEstado(r) === 'Pendiente').length,
+    programadas: base.filter((r) => ['Programada', 'En camino', 'En proceso'].includes(displayEstado(r))).length,
+    instaladas: base.filter((r) => ['Instalada', 'Completada', 'Finalizado'].includes(displayEstado(r))).length,
+    rechazadas: base.filter((r) => displayEstado(r) === 'Rechazada').length,
+    hoy: base.filter((r) => {
+      const d = rowDate(r)
+      return d && startOfDay(d).getTime() === today.getTime()
+    }).length,
+  }
+})
+
+const selectedCount = computed(() => selectedIds.value.size)
+
+const selectedRow = computed(() => {
+  if (selectedIds.value.size !== 1) return null
+  const id = [...selectedIds.value][0]
+  return filteredRows.value.find((r) => r.id === id) ?? rows.value.find((r) => r.id === id) ?? null
+})
+
+const selectionMessage = computed(() => {
+  if (selectedCount.value === 0) return 'Selecciona una instalación primero.'
+  if (selectedCount.value === 1) return '1 seleccionado'
+  return 'Selecciona solo una instalación para usar estas acciones.'
+})
+
+const actionsMenuDisabled = computed(() => selectedCount.value !== 1)
+
+const toolbarMenuSections = computed(() =>
+  selectedRow.value ? getMenuSections(selectedRow.value) : [],
+)
+
+function formatMoney(v) {
+  if (v == null) return '—'
+  return `S/ ${Number(v).toFixed(2)}`
+}
+
+function formatDoc(row) {
+  if (!row.documento) return '—'
+  return `${(row.tipo_documento ?? '').toUpperCase()} ${row.documento}`
+}
+
+function formatTecnologia(v) {
+  if (!v) return '—'
+  return v === 'pppoe' ? 'PPPoE' : 'SimpleQ'
+}
+
+function formatProgramada(row) {
+  const inst = row.installation
+  const fecha = inst?.fecha_programada ?? inst?.fecha
+  if (!fecha) return '—'
+  const dateStr = formatDateLima(fecha)
+  if (inst?.turno_label) return `${dateStr} · ${inst.turno_label}`
+  if (inst?.hora_inicio) return `${dateStr} ${inst.hora_inicio}`
+  return dateStr
+}
+
+function formatDireccion(v) {
+  if (!v) return '—'
+  return v.length > 32 ? `${v.slice(0, 32)}…` : v
+}
+
+function selectRow(id) {
+  if (selectedIds.value.has(id)) {
+    selectedIds.value = new Set()
+    return
+  }
+  selectedIds.value = new Set([id])
+}
+
+function clearFilters() {
+  search.value = ''
+  filterTecnico.value = ''
+  filterTecnologia.value = ''
+  periodFilter.value = 'todos'
+  dateFrom.value = ''
+  dateTo.value = ''
+}
+
+function resetActionForms(row) {
+  Object.assign(atenderForm, {
+    factibilidad: 'pendiente',
+    cobertura: false,
+    tecnico: row.installation?.tecnico?.name ?? '',
+    fecha: row.installation?.fecha ?? '',
+    hora_inicio: row.installation?.hora_inicio ?? '09:00',
+    hora_fin: row.installation?.hora_fin ?? '11:00',
+    notas: '',
+  })
+  Object.assign(reprogramarForm, {
+    fecha: row.installation?.fecha ?? '',
+    hora_inicio: row.installation?.hora_inicio ?? '09:00',
+    hora_fin: row.installation?.hora_fin ?? '11:00',
+    motivo: '',
+  })
+  rechazarForm.motivo = ''
+  cancelarForm.confirmado = false
+  cancelarForm.motivo = ''
+}
+
+function openAction(type, row) {
+  if (type === 'atender') {
+    iniciarInstalacion(row)
+    return
+  }
+  if (tecnicoMode.value && type === 'ficha') {
+    router.push(`${listBasePath.value}/${row.id}/atender`)
+    return
+  }
+  if (type === 'eliminar' && isCompletedInstallation(row)) {
+    modal.value = { type: 'eliminar_bloqueado', row }
+    return
+  }
+  resetActionForms(row)
+  modal.value = { type, row }
+}
+
+async function iniciarInstalacion(row) {
+  error.value = ''
+  infoMsg.value = ''
+  actionLoading.value = true
+  try {
+    const instEstado = row.installation?.estado
+    if (!tecnicoMode.value || !['finalizado', 'completado'].includes(instEstado)) {
+      await installationsApi.iniciar(row.id)
+    }
+    router.push(`${listBasePath.value}/${row.id}/atender`)
+  } catch (e) {
+    error.value = e.response?.data?.message ?? 'No se pudo iniciar la instalación.'
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+function closeModal() {
+  modal.value = null
+  actionLoading.value = false
+}
+
+async function confirmEliminar() {
+  if (!modal.value?.row) return
+  actionLoading.value = true
+  error.value = ''
+  try {
+    await installationsApi.eliminar(modal.value.row.id)
+    closeModal()
+    infoMsg.value = 'Instalación eliminada correctamente.'
+    await load()
+  } catch (e) {
+    error.value = e.response?.data?.message ?? 'No se pudo eliminar la instalación.'
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+function openAdminPurge(row) {
+  modal.value = { type: 'eliminar_completo', row }
+}
+
+function openDeleteAll() {
+  deleteAllPhrase.value = ''
+  modal.value = { type: 'eliminar_todos' }
+}
+
+const deleteAllPhrase = ref('')
+
+async function confirmAdminPurge() {
+  if (!modal.value?.row) return
+  actionLoading.value = true
+  error.value = ''
+  try {
+    const row = modal.value.row
+    await installationsApi.eliminarConCliente({
+      installationId: row.installation?.id,
+      clientId: row.id,
+    })
+    closeModal()
+    infoMsg.value = 'Instalación, cliente y registros relacionados eliminados correctamente.'
+    await load()
+  } catch (e) {
+    error.value = e.response?.data?.message ?? 'No se pudo eliminar la instalación y el cliente.'
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function confirmDeleteAll() {
+  if (deleteAllPhrase.value.trim() !== DELETE_ALL_PHRASE) {
+    error.value = 'Debes escribir exactamente ELIMINAR TODO para continuar.'
+    return
+  }
+  actionLoading.value = true
+  error.value = ''
+  try {
+    const { data } = await installationsApi.eliminarTodosConClientes(deleteAllPhrase.value.trim())
+    closeModal()
+    const total = Object.values(data.summary ?? {}).reduce((sum, n) => sum + Number(n || 0), 0)
+    infoMsg.value = `Limpieza completada. ${total} registro(s) afectado(s).`
+    await load()
+  } catch (e) {
+    error.value = e.response?.data?.message ?? 'No se pudo eliminar todas las instalaciones.'
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function submitAction(type) {
+  actionLoading.value = true
+  infoMsg.value = ''
+  await new Promise((r) => setTimeout(r, 400))
+  actionLoading.value = false
+  closeModal()
+  infoMsg.value = `Acción «${type}» registrada en interfaz. Conectar API de pre-instalación en la siguiente fase.`
+}
+
+async function load() {
+  loading.value = true
+  error.value = ''
+  infoMsg.value = ''
+  try {
+    const [{ data: listRes }, { data: summaryRes }] = await Promise.all([
+      installationsApi.list(),
+      installationsApi.summary().catch(() => ({ data: { data: { pendientes_count: 0, items: [] } } })),
+    ])
+    rows.value = listRes.data ?? []
+    pendingSummary.value = summaryRes.data ?? { pendientes_count: 0, items: [] }
+    selectedIds.value = new Set()
+  } catch {
+    error.value = 'No se pudieron cargar las instalaciones.'
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<template>
+  <div class="page-content">
+    <ModuleHeader
+      :eyebrow="tecnicoMode ? 'Portal técnico' : 'Instalaciones'"
+      :title="tecnicoMode ? 'Mis instalaciones' : 'Gestión de Instalaciones'"
+      :subtitle="tecnicoMode
+        ? 'Módulo central de instalaciones filtrado por tus asignaciones.'
+        : 'Validación, programación y seguimiento de pre-instalaciones.'"
+    >
+      <template #actions>
+        <button type="button" class="btn-secondary !text-xs" @click="router.push(tecnicoMode ? '/tecnico/inicio' : '/dashboard')">
+          {{ tecnicoMode ? 'Dashboard' : 'Inicio' }}
+        </button>
+        <button type="button" class="btn-secondary !text-xs" :disabled="loading" @click="load">Actualizar</button>
+        <button type="button" class="btn-secondary !text-xs" @click="showFilters = !showFilters">
+          {{ showFilters ? 'Ocultar filtros' : 'Filtros' }}
+        </button>
+        <button
+          v-if="canAdminPurge"
+          type="button"
+          class="btn-danger !text-xs"
+          :disabled="loading || actionLoading || !rows.length"
+          @click="openDeleteAll"
+        >
+          Eliminar todos
+        </button>
+      </template>
+    </ModuleHeader>
+
+    <div v-if="error" class="alert-error">{{ error }}</div>
+    <div v-if="infoMsg" class="alert-success">{{ infoMsg }}</div>
+
+    <div
+      v-if="!tecnicoMode && pendingSummary.pendientes_count > 0"
+      class="mb-4 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center justify-center min-w-[1.5rem] h-6 px-1.5 rounded-lg bg-primary text-white text-xs font-bold">
+            {{ pendingSummary.pendientes_count }}
+          </span>
+          <p class="text-sm font-semibold text-gray-900">Instalaciones pendientes</p>
+        </div>
+      </div>
+      <div class="space-y-2">
+        <div
+          v-for="item in pendingSummary.items.slice(0, 5)"
+          :key="item.id"
+          class="flex flex-wrap items-center justify-between gap-2 text-sm bg-white/70 rounded-lg px-3 py-2 border border-amber-100"
+        >
+          <div class="min-w-0">
+            <p class="font-medium text-gray-900 truncate">{{ item.nombre_razon_social }}</p>
+            <p class="text-[11px] text-gray-500">
+              {{ item.codigo }}
+              <span v-if="item.programada"> · Programada {{ item.programada }}{{ item.hora_inicio ? ` ${item.hora_inicio}` : '' }}</span>
+              <span v-else> · Sin fecha programada</span>
+            </p>
+          </div>
+          <button type="button" class="btn-primary !text-xs !py-1.5 !px-3 shrink-0" @click="iniciarInstalacion(item)">
+            Iniciar
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stat-cards">
+      <div class="stat-card"><p class="text-lg font-bold text-gray-900">{{ stats.total }}</p><p class="text-[11px] text-gray-500">Total</p></div>
+      <div class="stat-card"><p class="text-lg font-bold text-amber-600">{{ stats.pendientes }}</p><p class="text-[11px] text-gray-500">Pendientes</p></div>
+      <div class="stat-card"><p class="text-lg font-bold text-primary">{{ stats.programadas }}</p><p class="text-[11px] text-gray-500">Programadas</p></div>
+      <div class="stat-card"><p class="text-lg font-bold text-green-600">{{ stats.instaladas }}</p><p class="text-[11px] text-gray-500">Instaladas</p></div>
+      <div class="stat-card"><p class="text-lg font-bold text-red-600">{{ stats.rechazadas }}</p><p class="text-[11px] text-gray-500">Rechazadas</p></div>
+      <div class="stat-card"><p class="text-lg font-bold text-gray-800">{{ stats.hoy }}</p><p class="text-[11px] text-gray-500">Hoy</p></div>
+    </div>
+
+    <div v-show="showFilters" class="filters-bar">
+      <input v-model="search" type="search" class="input !py-1.5" placeholder="Buscar nombre, DNI, teléfono o código..." />
+      <select v-if="!tecnicoMode" v-model="filterTecnico" class="input !py-1.5 lg:max-w-[160px]">
+        <option value="">Técnico</option>
+        <option v-for="t in tecnicos.filter((x) => x !== 'Sin asignar')" :key="t" :value="t">{{ t }}</option>
+      </select>
+      <select v-if="!tecnicoMode" v-model="filterTecnologia" class="input !py-1.5 lg:max-w-[140px]">
+        <option value="">Tecnología</option>
+        <option value="pppoe">PPPoE</option>
+        <option value="simple_queue">SimpleQ</option>
+      </select>
+      <button type="button" class="btn-secondary !text-xs" @click="clearFilters">Limpiar</button>
+    </div>
+
+    <div class="filters-row">
+      <button
+        v-for="opt in periodOptions"
+        :key="opt.value"
+        type="button"
+        :class="[
+          'px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors',
+          periodFilter === opt.value ? 'bg-primary text-white border-primary' : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300',
+        ]"
+        @click="periodFilter = opt.value"
+      >
+        {{ opt.label }}
+      </button>
+      <template v-if="periodFilter === 'rango'">
+        <input v-model="dateFrom" type="date" class="input !py-1 !w-auto text-xs" />
+        <span class="text-xs text-gray-400">—</span>
+        <input v-model="dateTo" type="date" class="input !py-1 !w-auto text-xs" />
+      </template>
+    </div>
+
+    <div class="card-table">
+      <div class="toolbar-go toolbar-go--in-card flex-col sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 class="text-sm font-bold text-slate-800">Lista de instalaciones</h2>
+          <p class="text-[11px] text-slate-500 mt-0.5">Bandeja operativa de pre-instalación · validación y programación.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">
+          <span
+            :class="[
+              'text-[11px] font-medium',
+              selectedCount === 1 ? 'text-primary' : selectedCount > 1 ? 'text-amber-600' : 'text-gray-400',
+            ]"
+          >
+            {{ selectionMessage }}
+          </span>
+          <span class="text-[11px] text-gray-400 hidden sm:inline">·</span>
+          <span class="text-[11px] text-gray-400">{{ filteredRows.length }} registro(s)</span>
+          <InstallationActionsMenu
+            :sections="toolbarMenuSections"
+            :disabled="actionsMenuDisabled"
+            @action="onToolbarAction"
+          />
+        </div>
+      </div>
+
+      <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando...</div>
+
+      <div v-else-if="!filteredRows.length" class="text-center py-8">
+        <p class="text-gray-500 text-sm">No hay instalaciones para mostrar.</p>
+        <button type="button" class="btn-primary !py-2 !px-4 !text-sm mt-3" @click="router.push('/clientes/registrar')">Registrar pre-alta</button>
+      </div>
+
+      <div v-else class="overflow-x-auto">
+        <table class="compact-table">
+          <thead>
+            <tr>
+              <th class="w-8" title="Seleccionar">Sel.</th>
+              <th>Código</th>
+              <th>Cliente</th>
+              <th>Doc.</th>
+              <th>Plan</th>
+              <th>Tecnología</th>
+              <th>Router</th>
+              <th>Estado</th>
+              <th>Programada</th>
+              <th>Técnico</th>
+              <th>Dirección</th>
+              <th>Costo</th>
+              <th class="w-24">Acción</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="row in filteredRows"
+              :key="row.id"
+              :class="selectedIds.has(row.id) ? 'bg-primary/5' : ''"
+            >
+              <td>
+                <input
+                  type="checkbox"
+                  :checked="selectedIds.has(row.id)"
+                  :aria-label="`Seleccionar ${row.codigo}`"
+                  @change="selectRow(row.id)"
+                />
+              </td>
+              <td class="font-mono text-xs text-gray-600">{{ row.codigo ?? '—' }}</td>
+              <td class="font-medium whitespace-nowrap max-w-[140px] truncate" :title="row.nombre_razon_social">{{ row.nombre_razon_social || '—' }}</td>
+              <td class="text-xs whitespace-nowrap">{{ formatDoc(row) }}</td>
+              <td class="text-xs max-w-[100px] truncate" :title="row.plan?.nombre">{{ row.plan?.nombre ?? '—' }}</td>
+              <td class="text-xs">{{ formatTecnologia(row.tecnologia) }}</td>
+              <td class="text-xs">{{ row.router?.name ?? '—' }}</td>
+              <td>
+                <InstallationStatusBadge :label="displayEstado(row)" />
+              </td>
+              <td class="text-xs whitespace-nowrap">{{ formatProgramada(row) }}</td>
+              <td class="text-xs">{{ row.installation?.tecnico?.name ?? '—' }}</td>
+              <td class="text-xs max-w-[120px] truncate" :title="row.direccion">{{ formatDireccion(row.direccion) }}</td>
+              <td class="text-xs whitespace-nowrap">{{ formatMoney(row.precio_referencia) }}</td>
+              <td>
+                <div class="flex flex-col items-start gap-1">
+                  <button
+                    v-if="isOperativo(row)"
+                    type="button"
+                    class="btn-primary !text-[10px] !py-1 !px-2 whitespace-nowrap"
+                    :disabled="actionLoading"
+                    @click="iniciarInstalacion(row)"
+                  >
+                    Atender
+                  </button>
+                  <button
+                    v-if="canAdminPurge"
+                    type="button"
+                    class="btn-danger !text-[10px] !py-1 !px-2 whitespace-nowrap"
+                    :disabled="actionLoading"
+                    @click="openAdminPurge(row)"
+                  >
+                    Eliminar
+                  </button>
+                  <span v-if="!isOperativo(row) && !canAdminPurge" class="text-gray-300 text-xs">—</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Modales -->
+    <Teleport to="body">
+      <div v-if="modal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" @click.self="closeModal">
+        <div class="bg-white rounded-2xl shadow-xl border border-gray-100 w-full max-w-lg max-h-[90vh] overflow-y-auto">
+          <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between sticky top-0 bg-white z-10">
+            <div>
+              <p class="text-[11px] text-gray-400 font-mono">{{ modal.row.codigo }}</p>
+              <h3 class="text-sm font-bold text-gray-900">
+                <template v-if="modal.type === 'ficha'">Ficha de pre-instalación</template>
+                <template v-else-if="modal.type === 'atender'">Atender caso — Pre-instalación</template>
+                <template v-else-if="modal.type === 'reprogramar'">Reprogramar instalación</template>
+                <template v-else-if="modal.type === 'rechazar'">Rechazar solicitud</template>
+                <template v-else-if="modal.type === 'cancelar'">Cancelar instalación</template>
+                <template v-else-if="modal.type === 'eliminar'">Eliminar instalación</template>
+                <template v-else-if="modal.type === 'eliminar_completo'">Eliminar instalación y cliente</template>
+                <template v-else-if="modal.type === 'eliminar_todos'">Eliminar todas las instalaciones</template>
+                <template v-else-if="modal.type === 'eliminar_bloqueado'">No se puede eliminar</template>
+              </h3>
+            </div>
+            <button type="button" class="text-gray-400 hover:text-gray-600 text-lg leading-none" @click="closeModal">✕</button>
+          </div>
+
+          <!-- Ficha -->
+          <div v-if="modal.type === 'ficha'" class="p-4 space-y-3 text-sm">
+            <div class="flex items-center gap-2 mb-2">
+              <InstallationStatusBadge :label="displayEstado(modal.row)" />
+              <span class="text-xs text-gray-400">{{ modal.row.nombre_razon_social }}</span>
+            </div>
+            <div class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+              <div><span class="text-gray-500 text-xs block">Documento</span><p>{{ formatDoc(modal.row) }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Teléfono</span><p>{{ modal.row.telefono_1 ?? '—' }}</p></div>
+              <div class="col-span-2"><span class="text-gray-500 text-xs block">Dirección</span><p>{{ modal.row.direccion ?? '—' }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Plan</span><p>{{ modal.row.plan?.nombre ?? '—' }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Tecnología</span><p>{{ formatTecnologia(modal.row.tecnologia) }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Router</span><p>{{ modal.row.router?.name ?? '—' }}</p></div>
+              <div><span class="text-gray-500 text-xs block">IP reservada</span><p class="font-mono text-xs">{{ modal.row.ip_address ?? '—' }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Programada</span><p>{{ formatProgramada(modal.row) }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Técnico</span><p>{{ modal.row.installation?.tecnico?.name ?? '—' }}</p></div>
+              <div><span class="text-gray-500 text-xs block">Costo ref.</span><p>{{ formatMoney(modal.row.precio_referencia) }}</p></div>
+            </div>
+            <p class="text-[11px] text-gray-400 pt-2 border-t border-gray-100">Gestión interna · sin activación en MikroTik.</p>
+            <div v-if="isOperativo(modal.row)" class="flex flex-wrap gap-2 pt-1">
+              <button type="button" class="btn-primary !text-xs" @click="iniciarInstalacion(modal.row)">Iniciar instalación</button>
+              <button type="button" class="btn-secondary !text-xs" @click="openAction('reprogramar', modal.row)">Reprogramar</button>
+            </div>
+          </div>
+
+          <!-- Atender -->
+          <div v-else-if="modal.type === 'atender'" class="p-4 space-y-3">
+            <p class="text-xs text-gray-500">Validación de factibilidad, datos y programación para el área de pre-instalación.</p>
+            <div class="card-compact !p-3 text-xs space-y-1">
+              <p><span class="text-gray-400">Cliente:</span> <strong>{{ modal.row.nombre_razon_social }}</strong></p>
+              <p><span class="text-gray-400">Tel:</span> {{ modal.row.telefono_1 }} · <span class="text-gray-400">Dir:</span> {{ modal.row.direccion }}</p>
+            </div>
+            <div>
+              <label class="field__label">Factibilidad</label>
+              <select v-model="atenderForm.factibilidad" class="input !py-2 !text-sm">
+                <option value="pendiente">Pendiente de llamada</option>
+                <option value="factible">Factible</option>
+                <option value="no_factible">No factible</option>
+              </select>
+            </div>
+            <label class="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+              <input v-model="atenderForm.cobertura" type="checkbox" class="rounded border-gray-300 text-primary accent-primary" />
+              Cobertura / dirección verificada
+            </label>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="field__label">Técnico asignado</label>
+                <select v-model="atenderForm.tecnico" class="input !py-2 !text-sm">
+                  <option value="">Sin asignar</option>
+                  <option v-for="t in tecnicos.filter((x) => x !== 'Sin asignar')" :key="t" :value="t">{{ t }}</option>
+                </select>
+              </div>
+              <div>
+                <label class="field__label">Fecha programada</label>
+                <input v-model="atenderForm.fecha" type="date" class="input !py-2 !text-sm" />
+              </div>
+              <div>
+                <label class="field__label">Hora inicio</label>
+                <input v-model="atenderForm.hora_inicio" type="time" class="input !py-2 !text-sm" />
+              </div>
+              <div>
+                <label class="field__label">Hora fin</label>
+                <input v-model="atenderForm.hora_fin" type="time" class="input !py-2 !text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="field__label">Notas de pre-instalación</label>
+              <textarea v-model="atenderForm.notas" rows="2" class="input !py-2 !text-sm resize-none" placeholder="Resultado de llamada, observaciones..." />
+            </div>
+          </div>
+
+          <!-- Reprogramar -->
+          <div v-else-if="modal.type === 'reprogramar'" class="p-4 space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <div class="col-span-2">
+                <label class="field__label">Nueva fecha</label>
+                <input v-model="reprogramarForm.fecha" type="date" class="input !py-2 !text-sm" />
+              </div>
+              <div>
+                <label class="field__label">Hora inicio</label>
+                <input v-model="reprogramarForm.hora_inicio" type="time" class="input !py-2 !text-sm" />
+              </div>
+              <div>
+                <label class="field__label">Hora fin</label>
+                <input v-model="reprogramarForm.hora_fin" type="time" class="input !py-2 !text-sm" />
+              </div>
+              <div class="col-span-2">
+                <label class="field__label">Motivo del cambio</label>
+                <input v-model="reprogramarForm.motivo" type="text" class="input !py-2 !text-sm" placeholder="Opcional" />
+              </div>
+            </div>
+          </div>
+
+          <!-- Rechazar -->
+          <div v-else-if="modal.type === 'rechazar'" class="p-4 space-y-3">
+            <p class="text-sm text-orange-700 bg-orange-50 border border-orange-100 rounded-xl px-3 py-2">El registro pasará a estado <strong>Rechazada</strong>.</p>
+            <div>
+              <label class="field__label">Motivo del rechazo *</label>
+              <textarea v-model="rechazarForm.motivo" rows="3" class="input !py-2 !text-sm resize-none" placeholder="Sin cobertura, datos incorrectos, cliente no confirma..." />
+            </div>
+          </div>
+
+          <!-- Cancelar -->
+          <div v-else-if="modal.type === 'cancelar'" class="p-4 space-y-3">
+            <p class="text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2">El registro pasará a estado <strong>Cancelada</strong>.</p>
+            <div>
+              <label class="field__label">Motivo (opcional)</label>
+              <textarea v-model="cancelarForm.motivo" rows="2" class="input !py-2 !text-sm resize-none" />
+            </div>
+            <label class="flex items-start gap-2 text-sm text-gray-700 cursor-pointer">
+              <input v-model="cancelarForm.confirmado" type="checkbox" class="mt-0.5 rounded border-gray-300 text-primary accent-primary" />
+              Confirmo cancelar esta solicitud de instalación
+            </label>
+          </div>
+
+          <!-- Eliminar -->
+          <div v-else-if="modal.type === 'eliminar'" class="p-4 space-y-4">
+            <div class="inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-1.5 text-xs">
+              <span class="font-semibold text-gray-900">{{ modal.row.nombre_razon_social }}</span>
+              <span class="text-gray-300">·</span>
+              <span class="font-mono text-gray-500">{{ modal.row.codigo }}</span>
+            </div>
+
+            <p class="text-sm text-gray-700">
+              Esta acción eliminará la instalación del panel y ejecutará limpieza técnica relacionada.
+            </p>
+
+            <div class="rounded-xl border border-orange-200 bg-orange-50/80 px-3 py-3 text-sm text-orange-900">
+              <p class="font-medium mb-2">Se limpiará cuando exista:</p>
+              <ul class="space-y-1 text-[13px] list-disc pl-4 marker:text-orange-400">
+                <li>Conexión PPPoE/SimpleQ ligada a la suscripción.</li>
+                <li>IP pool asociada.</li>
+                <li>Puerto NAP / puerto físico ocupado.</li>
+                <li>Equipos de inventario asignados a esta instalación.</li>
+                <li>Fotos, firmas, hojas y evidencias guardadas.</li>
+              </ul>
+            </div>
+
+            <p class="text-xs text-gray-600">
+              También se elimina el cliente pendiente si queda sin suscripciones, sin facturas y sigue como instalación/pre-alta.
+            </p>
+
+            <p class="text-xs text-gray-400 border-t border-gray-100 pt-3">
+              No se tocan clientes reales con facturas, servicios o instalación completada.
+            </p>
+          </div>
+
+          <!-- Eliminar completo (admin) -->
+          <div v-else-if="modal.type === 'eliminar_completo'" class="p-4 space-y-4">
+            <div class="inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-1.5 text-xs">
+              <span class="font-semibold text-gray-900">{{ modal.row.nombre_razon_social }}</span>
+              <span class="text-gray-300">·</span>
+              <span class="font-mono text-gray-500">{{ modal.row.codigo }}</span>
+            </div>
+            <p class="text-sm text-red-800 bg-red-50 border border-red-100 rounded-xl px-3 py-3">
+              ¿Seguro que deseas eliminar esta instalación y el cliente asociado? Esta acción eliminará también el registro relacionado en ventas si existe.
+            </p>
+            <ul class="text-xs text-gray-600 space-y-1 list-disc pl-4">
+              <li>Instalación y cliente asociado</li>
+              <li>Facturas, pagos y evidencias del cliente</li>
+              <li>Asignación IP y logs operativos relacionados</li>
+              <li>Prospecto vinculado en portal vendedora (si existe)</li>
+            </ul>
+            <p class="text-xs text-gray-400">No toca usuarios, planes, zonas, routers, pools ni configuración. No ejecuta acciones en MikroTik.</p>
+          </div>
+
+          <!-- Eliminar todos (admin) -->
+          <div v-else-if="modal.type === 'eliminar_todos'" class="p-4 space-y-4">
+            <p class="text-sm text-red-800 bg-red-50 border border-red-100 rounded-xl px-3 py-3">
+              Esto eliminará <strong>todas</strong> las instalaciones, clientes asociados y prospectos relacionados.
+              Escribe <strong>{{ DELETE_ALL_PHRASE }}</strong> para continuar.
+            </p>
+            <div>
+              <label class="field__label">Confirmación</label>
+              <input
+                v-model="deleteAllPhrase"
+                type="text"
+                class="input !py-2 !text-sm font-mono"
+                placeholder="ELIMINAR TODO"
+                autocomplete="off"
+              />
+            </div>
+            <p class="text-xs text-gray-400">Solo para limpieza de datos de prueba. La operación usa transacción y hace rollback si falla.</p>
+          </div>
+
+          <!-- Eliminar bloqueado (completada) -->
+          <div v-else-if="modal.type === 'eliminar_bloqueado'" class="p-4 space-y-3">
+            <div class="inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-1.5 text-xs">
+              <span class="font-semibold text-gray-900">{{ modal.row.nombre_razon_social }}</span>
+              <span class="text-gray-300">·</span>
+              <span class="font-mono text-gray-500">{{ modal.row.codigo }}</span>
+            </div>
+            <p class="text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-3">
+              Esta instalación ya está completada. Para retirar el servicio use
+              <strong>Clientes activos &gt; Herramientas &gt; Cancelar cliente</strong>
+              o <strong>Eliminar sistema + MikroTik</strong>.
+            </p>
+          </div>
+
+          <div class="px-4 py-3 border-t border-gray-100 flex justify-end gap-2 sticky bottom-0 bg-white">
+            <button type="button" class="btn-secondary !text-xs" @click="closeModal">
+              {{ modal.type === 'eliminar_bloqueado' ? 'Entendido' : 'Cancelar' }}
+            </button>
+            <button
+              v-if="modal.type === 'eliminar'"
+              type="button"
+              class="btn-danger !text-xs !py-2 !px-4"
+              :disabled="actionLoading"
+              @click="confirmEliminar"
+            >
+              {{ actionLoading ? 'Eliminando...' : 'Sí, eliminar y limpiar' }}
+            </button>
+            <button
+              v-else-if="modal.type === 'eliminar_completo'"
+              type="button"
+              class="btn-danger !text-xs !py-2 !px-4"
+              :disabled="actionLoading"
+              @click="confirmAdminPurge"
+            >
+              {{ actionLoading ? 'Eliminando...' : 'Sí, eliminar' }}
+            </button>
+            <button
+              v-else-if="modal.type === 'eliminar_todos'"
+              type="button"
+              class="btn-danger !text-xs !py-2 !px-4"
+              :disabled="actionLoading || deleteAllPhrase.trim() !== DELETE_ALL_PHRASE"
+              @click="confirmDeleteAll"
+            >
+              {{ actionLoading ? 'Eliminando...' : 'Eliminar todo' }}
+            </button>
+            <button
+              v-else-if="modal.type !== 'ficha' && modal.type !== 'eliminar_bloqueado'"
+              type="button"
+              class="btn-primary !text-xs !py-2 !px-4"
+              :disabled="actionLoading || (modal.type === 'rechazar' && !rechazarForm.motivo.trim()) || (modal.type === 'cancelar' && !cancelarForm.confirmado)"
+              @click="submitAction(modal.type)"
+            >
+              {{ actionLoading ? 'Procesando...' : 'Confirmar' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+  </div>
+</template>
+
+<style scoped>
+.field__label {
+  @apply block text-xs font-medium text-gray-600 mb-1;
+}
+
+.btn-danger {
+  @apply inline-flex items-center justify-center rounded-xl bg-red-700 text-white font-semibold
+    hover:bg-red-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+}
+</style>

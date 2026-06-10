@@ -1,0 +1,700 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Client;
+use App\Models\Installation;
+use App\Models\User;
+use App\Support\InstallationPresenter;
+use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
+
+class InstallationService
+{
+    public function __construct(
+        private readonly IpPoolService $ipPoolService,
+        private readonly MikrotikRouterPppoeService $mikrotikPppoe,
+        private readonly ProportionalInvoiceService $proportionalInvoice,
+        private readonly ProspectService $prospectService,
+        private readonly ClientOperationalCleanupService $cleanup,
+        private readonly InstallationClientSyncService $clientSync,
+    ) {}
+
+    public function summary(?User $forUser = null): array
+    {
+        if ($forUser?->isTecnico()) {
+            $stats = $this->summaryForTechnician($forUser);
+
+            return [
+                'pendientes_count' => $stats['pendientes'] + $stats['en_camino'] + $stats['en_proceso'],
+                'items'            => [],
+            ];
+        }
+
+        $clients = Client::query()
+            ->with(['installations' => fn ($q) => $q->latest('id')->limit(1)])
+            ->whereIn('estado', ['pendiente_instalacion', 'programada', 'en_proceso', 'instalada'])
+            ->whereHas('installations', function ($q) {
+                $q->whereNotIn('estado', ['finalizado', 'completado', 'observado']);
+            })
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get();
+
+        $pendientes = Client::query()
+            ->whereHas('installations', fn ($q) => $q->where('estado', 'pendiente'))
+            ->whereIn('estado', ['pendiente_instalacion', 'programada'])
+            ->count();
+
+        $enProceso = Client::query()
+            ->whereHas('installations', fn ($q) => $q->whereIn('estado', ['en_camino', 'en_proceso']))
+            ->whereIn('estado', ['programada', 'en_proceso', 'instalada'])
+            ->count();
+
+        return [
+            'pendientes_count' => $pendientes + $enProceso,
+            'items'            => $clients->map(fn (Client $c) => $this->formatListItem($c))->values(),
+        ];
+    }
+
+    public function summaryForTechnician(User $technician): array
+    {
+        $today = Carbon::now('America/Lima')->toDateString();
+        $base = $this->assignedInstallationQuery($technician);
+
+        return [
+            'asignadas_hoy'   => (clone $base)
+                ->where(function (Builder $q) use ($today) {
+                    $q->whereDate('fecha_programada_instalacion', $today)
+                        ->orWhere(function (Builder $inner) use ($today) {
+                            $inner->whereNull('fecha_programada_instalacion')->whereDate('fecha', $today);
+                        });
+                })
+                ->count(),
+            'pendientes'      => (clone $base)->where('estado', 'pendiente')->count(),
+            'en_camino'       => (clone $base)->where('estado', 'en_camino')->count(),
+            'en_proceso'      => (clone $base)->where('estado', 'en_proceso')->count(),
+            'observadas'      => (clone $base)->where('estado', 'observado')->count(),
+            'finalizadas_dia' => (clone $base)
+                ->whereIn('estado', ['finalizado', 'completado'])
+                ->where(function (Builder $q) use ($today) {
+                    $q->whereDate('instalado_at', $today)
+                        ->orWhere(function (Builder $inner) use ($today) {
+                            $inner->whereNull('instalado_at')
+                                ->whereDate('updated_at', $today)
+                                ->where('estado', 'finalizado');
+                        });
+                })
+                ->count(),
+        ];
+    }
+
+    public function showForUser(Client $client, User $user): array
+    {
+        $this->assertCanAccessClient($client, $user);
+
+        return $this->show($client);
+    }
+
+    public function show(Client $client): array
+    {
+        $client->load([
+            'router:id,name,host,port,is_active',
+            'pppoePlan:id,nombre,perfil_mikrotik,precio_total,tecnologia',
+            'ipPoolAddress:id,ip,estado',
+            'installations' => fn ($q) => $q->latest('id')->limit(1),
+            'installations.tecnico:id,name',
+            'installations.finalizedBy:id,name',
+        ]);
+
+        return $this->formatDetail($client);
+    }
+
+    public function iniciar(Client $client, User $user): array
+    {
+        $this->assertCanAccessClient($client, $user);
+
+        if (in_array($client->estado, ['activo', 'rechazada', 'cancelada'], true)) {
+            throw new RuntimeException('Esta instalación no puede iniciarse en su estado actual.');
+        }
+
+        $installation = $client->installations()->latest('id')->first();
+        if ($installation && in_array($installation->estado, ['finalizado', 'completado'], true)) {
+            throw new RuntimeException('Esta instalación ya está en gestión técnica o finalizada.');
+        }
+
+        if ($installation?->estado === 'en_camino' && $user->isTecnico()) {
+            return DB::transaction(function () use ($client, $installation, $user) {
+                $installation->update([
+                    'estado'     => 'en_proceso',
+                    'tecnico_id' => $user->id,
+                    'user_id'    => $user->id,
+                ]);
+                $client->update(['estado' => 'en_proceso']);
+
+                return $this->formatDetail($client->fresh([
+                    'router', 'pppoePlan', 'ipPoolAddress',
+                    'installations' => fn ($q) => $q->latest('id')->limit(1),
+                    'installations.tecnico:id,name',
+                    'installations.finalizedBy:id,name',
+                ]));
+            });
+        }
+
+        if ($installation && in_array($installation->estado, ['en_camino', 'en_proceso'], true) && ! $user->isTecnico()) {
+            throw new RuntimeException('Esta instalación ya está en gestión técnica o finalizada.');
+        }
+
+        if ($installation?->estado === 'en_proceso') {
+            return $this->formatDetail($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        }
+
+        return DB::transaction(function () use ($client, $user) {
+            $installation = $this->resolveInstallation($client, $user);
+
+            $installation->update([
+                'estado'     => 'en_proceso',
+                'tecnico_id' => $user->isTecnico() ? $user->id : $installation->tecnico_id,
+                'user_id'    => $user->id,
+            ]);
+            $client->update(['estado' => 'en_proceso']);
+
+            return $this->formatDetail($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.user:id,name',
+            ]));
+        });
+    }
+
+    public function markEnCamino(Client $client, User $user): array
+    {
+        $this->assertCanAccessClient($client, $user);
+        $installation = $this->getLatestInstallation($client);
+        $this->assertStateTransition($installation, ['pendiente'], 'en_camino');
+
+        $installation->update(['estado' => 'en_camino']);
+        $client->update(['estado' => 'programada']);
+
+        return $this->show($client->fresh([
+            'router', 'pppoePlan', 'ipPoolAddress',
+            'installations' => fn ($q) => $q->latest('id')->limit(1),
+            'installations.tecnico:id,name',
+            'installations.finalizedBy:id,name',
+        ]));
+    }
+
+    public function markObservado(Client $client, User $user, string $motivo): array
+    {
+        $this->assertCanAccessClient($client, $user);
+        $installation = $this->getLatestInstallation($client);
+
+        if (in_array($installation->estado, ['finalizado', 'completado'], true)) {
+            throw new RuntimeException('No se puede observar una instalación ya finalizada.');
+        }
+
+        $motivo = trim($motivo);
+        if ($motivo === '') {
+            throw new RuntimeException('El motivo de observación técnica es obligatorio.');
+        }
+
+        $wizard = $installation->wizard_data ?? [];
+        $wizard['motivo_observacion_tecnica'] = $motivo;
+        $wizard['observado_at'] = now()->toIso8601String();
+        $wizard['observado_por_id'] = $user->id;
+        $wizard['observado_por_nombre'] = $user->name;
+
+        $installation->update([
+            'estado'      => 'observado',
+            'wizard_data' => $wizard,
+        ]);
+
+        return $this->show($client->fresh([
+            'router', 'pppoePlan', 'ipPoolAddress',
+            'installations' => fn ($q) => $q->latest('id')->limit(1),
+            'installations.tecnico:id,name',
+            'installations.finalizedBy:id,name',
+        ]));
+    }
+
+    public function finalizarCampo(Client $client, User $user, array $data = []): array
+    {
+        $this->assertCanAccessClient($client, $user);
+        $installation = $this->getLatestInstallation($client);
+        $comentario = trim((string) ($data['comentario_final'] ?? $installation->comentario_final ?? ''));
+
+        if ($installation->estado === 'finalizado') {
+            $this->clientSync->onTechnicianFinalized($installation, $user);
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        }
+
+        if ($comentario === '') {
+            throw new RuntimeException('El comentario final del técnico es obligatorio.');
+        }
+
+        $this->assertStateTransition($installation, ['en_proceso'], 'finalizado');
+
+        return DB::transaction(function () use ($client, $installation, $user, $comentario) {
+            $wizard = $installation->wizard_data ?? [];
+            $wizard['finalized_at'] = now()->toIso8601String();
+            $wizard['finalized_by_id'] = $user->id;
+            $wizard['finalized_by_nombre'] = $user->name;
+
+            $now = now();
+
+            $installation->update([
+                'estado'           => 'finalizado',
+                'comentario_final' => $comentario,
+                'instalado_at'     => $now,
+                'finalized_at'     => $now,
+                'finalized_by_id'  => $user->id,
+                'tecnico_id'       => $user->isTecnico() ? $user->id : $installation->tecnico_id,
+                'user_id'          => $user->id,
+                'wizard_data'      => $wizard,
+            ]);
+
+            $this->clientSync->onTechnicianFinalized($installation->fresh(), $user);
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        });
+    }
+
+    public function savePaso1(Client $client, array $data, ?User $user = null): array
+    {
+        if ($user) {
+            $this->assertCanAccessClient($client, $user);
+        }
+
+        $installation = $this->getLatestInstallation($client);
+        $wizard = $installation->wizard_data ?? [];
+        $wizard['planta_externa'] = [
+            'mufa'            => $data['mufa'] ?? null,
+            'caja_nap'        => $data['caja_nap'] ?? null,
+            'puerto'          => $data['puerto'] ?? null,
+            'etiqueta_cliente' => $data['etiqueta_cliente'] ?? null,
+        ];
+        $installation->update(['wizard_data' => $wizard]);
+
+        return $this->show($client);
+    }
+
+    public function savePaso2(Client $client, array $data, ?User $user = null): array
+    {
+        if ($user) {
+            $this->assertCanAccessClient($client, $user);
+        }
+
+        if ($client->tecnologia === 'pppoe') {
+            $usuario = $data['usuario_pppoe'] ?? $client->mikrotik_user;
+            $password = $data['password_pppoe'] ?? $client->mikrotik_password;
+            $perfil = $data['perfil_pppoe'] ?? $client->mikrotik_profile;
+            $routerId = $data['router_id'] ?? $client->mikrotik_router_id;
+
+            if (empty($usuario) || empty($password) || empty($perfil) || empty($routerId)) {
+                throw new RuntimeException('Complete usuario, contraseña, perfil y router PPPoE.');
+            }
+        }
+
+        return DB::transaction(function () use ($client, $data) {
+            $installation = $this->getLatestInstallation($client);
+            $wizard = $installation->wizard_data ?? [];
+            $wizard['red_pppoe'] = $data;
+
+            $clientUpdates = [];
+            if (! empty($data['usuario_pppoe'])) {
+                $clientUpdates['mikrotik_user'] = $data['usuario_pppoe'];
+            }
+            if (! empty($data['password_pppoe'])) {
+                $clientUpdates['mikrotik_password'] = $data['password_pppoe'];
+            }
+            if (! empty($data['perfil_pppoe'])) {
+                $clientUpdates['mikrotik_profile'] = $data['perfil_pppoe'];
+            }
+            if (! empty($data['ip_fija'])) {
+                $clientUpdates['ip_address'] = $data['ip_fija'];
+            }
+            if (! empty($data['router_id'])) {
+                $clientUpdates['mikrotik_router_id'] = $data['router_id'];
+            }
+
+            if ($clientUpdates) {
+                $client->update($clientUpdates);
+            }
+
+            $installation->update(['wizard_data' => $wizard]);
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+            ]));
+        });
+    }
+
+    public function savePaso3(Client $client, array $data, ?User $user = null): array
+    {
+        if ($user) {
+            $this->assertCanAccessClient($client, $user);
+        }
+
+        $installation = $this->getLatestInstallation($client);
+        $wizard = $installation->wizard_data ?? [];
+        $wizard['equipos'] = $data;
+        $installation->update(['wizard_data' => $wizard]);
+
+        return $this->show($client);
+    }
+
+    public function savePaso4(Client $client, array $data, ?User $user = null): array
+    {
+        if ($user) {
+            $this->assertCanAccessClient($client, $user);
+        }
+
+        if (empty(trim((string) ($data['comentario_final'] ?? '')))) {
+            throw new RuntimeException('El comentario final del técnico es obligatorio.');
+        }
+
+        $installation = $this->getLatestInstallation($client);
+        $installation->update([
+            'comentario_final'      => $data['comentario_final'],
+            'latitud_instalacion'   => $data['latitud'] ?? null,
+            'longitud_instalacion'  => $data['longitud'] ?? null,
+            'codigo_informado'      => $data['codigo_informado'] ?? null,
+            'fecha'                 => isset($data['fecha_instalacion'])
+                ? $data['fecha_instalacion']
+                : $installation->fecha,
+            'hora_inicio'           => $data['hora_instalacion'] ?? $installation->hora_inicio,
+        ]);
+
+        return $this->show($client);
+    }
+
+    public function completar(Client $client, User $user): array
+    {
+        $client->load(['router', 'pppoePlan', 'ipPoolAddress']);
+        $installation = $this->getLatestInstallation($client);
+
+        if (empty(trim((string) $installation->comentario_final))) {
+            throw new RuntimeException('El comentario final del técnico es obligatorio.');
+        }
+
+        if ($client->tecnologia === 'pppoe') {
+            if (empty($client->mikrotik_user) || empty($client->mikrotik_password) || empty($client->mikrotik_profile)) {
+                throw new RuntimeException('Complete usuario, contraseña y perfil PPPoE antes de finalizar.');
+            }
+            if (! $client->router) {
+                throw new RuntimeException('No hay router asignado al cliente.');
+            }
+        }
+
+        return DB::transaction(function () use ($client, $installation, $user) {
+            $installation->update(['error_mikrotik' => null]);
+            $facturacion = null;
+
+            try {
+                if ($client->tecnologia === 'pppoe' && $client->router) {
+                    if ($this->mikrotikPppoe->secretExists($client->router, $client->mikrotik_user)) {
+                        throw new RuntimeException(
+                            "El usuario PPPoE '{$client->mikrotik_user}' ya existe en MikroTik. Corrija el usuario antes de completar."
+                        );
+                    }
+
+                    $this->mikrotikPppoe->createPppoeSecret(
+                        $client->router,
+                        $client->mikrotik_user,
+                        $client->mikrotik_password,
+                        $client->mikrotik_profile,
+                        $client->ip_address,
+                    );
+                }
+
+                if ($client->ipPoolAddress && $client->ipPoolAddress->estado === 'reservado') {
+                    $this->ipPoolService->ocupar($client->ipPoolAddress, [
+                        'cliente_id'    => $client->id,
+                        'usuario_pppoe' => $client->mikrotik_user,
+                        'ocupado_por'   => $client->nombre_completo,
+                        'notas'         => 'Instalación completada',
+                    ]);
+                }
+
+                $installation->update([
+                    'estado'       => 'completado',
+                    'instalado_at' => now(),
+                    'user_id'      => $user->id,
+                    'error_mikrotik' => null,
+                ]);
+
+                $client->update([
+                    'estado'          => 'activo',
+                    'service_status'  => 'activo',
+                ]);
+
+                $fechaInstalacion = Carbon::parse($installation->fecha ?? now()->toDateString())->startOfDay();
+                $facturacion = $this->proportionalInvoice->createOnInstallationComplete(
+                    $client->fresh(['pppoePlan']),
+                    $installation,
+                    $fechaInstalacion,
+                );
+
+                $this->prospectService->markAsFinalizedForClient($client->fresh());
+            } catch (\Throwable $e) {
+                $installation->update([
+                    'estado'         => 'en_proceso',
+                    'error_mikrotik' => $e->getMessage(),
+                ]);
+                $client->update(['estado' => 'en_proceso']);
+
+                throw new RuntimeException($e->getMessage());
+            }
+
+            $detail = $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress', 'billingCycle',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.user:id,name',
+            ]));
+            $detail['facturacion_proporcional'] = $facturacion;
+
+            return $detail;
+        });
+    }
+
+    public function eliminar(Client $client): void
+    {
+        $client->load(['ipPoolAddress', 'installations']);
+
+        if ($this->isCompletedInstallation($client)) {
+            throw new RuntimeException(
+                'Esta instalación ya está completada. Para retirar el servicio use Clientes activos > Herramientas > Cancelar cliente o Eliminar sistema + MikroTik.'
+            );
+        }
+
+        if (! $this->isDeletablePreInstalacion($client)) {
+            throw new RuntimeException('Esta instalación no puede eliminarse desde este módulo.');
+        }
+
+        if ($client->ipPoolAddress) {
+            $address = $client->ipPoolAddress;
+            if ($address->estado === 'ocupado') {
+                throw new RuntimeException('No se puede eliminar: la IP ya está ocupada por un servicio activo.');
+            }
+            if ($address->estado === 'reservado') {
+                $this->ipPoolService->liberar($address);
+            }
+        }
+
+        $this->cleanup->purgeClient($client->id);
+    }
+
+    private function isCompletedInstallation(Client $client): bool
+    {
+        if (in_array($client->estado, ['activo', 'instalada'], true)) {
+            return true;
+        }
+
+        if ($client->service_status === 'activo') {
+            return true;
+        }
+
+        $installation = $client->installations()->latest('id')->first();
+
+        return $installation?->estado === 'completado';
+    }
+
+    private function isDeletablePreInstalacion(Client $client): bool
+    {
+        if ($this->isCompletedInstallation($client)) {
+            return false;
+        }
+
+        return in_array($client->estado, [
+            'pendiente_instalacion',
+            'programada',
+            'en_proceso',
+            'rechazada',
+            'cancelada',
+        ], true);
+    }
+
+    private function resolveInstallation(Client $client, User $user): Installation
+    {
+        $installation = $client->installations()->latest('id')->first();
+
+        if (! $installation) {
+            $installation = Installation::create([
+                'client_id'   => $client->id,
+                'user_id'     => $user->id,
+                'fecha'       => now()->toDateString(),
+                'hora_inicio' => '09:00:00',
+                'hora_fin'    => '11:00:00',
+                'duracion'    => 2,
+                'estado'      => 'pendiente',
+            ]);
+        }
+
+        return $installation;
+    }
+
+    private function getLatestInstallation(Client $client): Installation
+    {
+        $installation = $client->installations()->latest('id')->first();
+        if (! $installation) {
+            throw new RuntimeException('No hay registro de instalación para este cliente.');
+        }
+
+        return $installation;
+    }
+
+    public function assertCanAccessClient(Client $client, User $user): void
+    {
+        if (! $user->isTecnico()) {
+            return;
+        }
+
+        $installation = $client->installations()->latest('id')->first();
+
+        if (! $installation || $installation->tecnico_id === null) {
+            throw new AccessDeniedHttpException('Esta instalación no tiene técnico asignado.');
+        }
+
+        if ((int) $installation->tecnico_id !== (int) $user->id) {
+            throw new AccessDeniedHttpException('Esta instalación no está asignada a usted.');
+        }
+    }
+
+    public function assertCanAccessInstallation(Installation $installation, User $user): void
+    {
+        if (! $user->isTecnico()) {
+            return;
+        }
+
+        if ($installation->tecnico_id === null) {
+            throw new AccessDeniedHttpException('Esta instalación no tiene técnico asignado.');
+        }
+
+        if ((int) $installation->tecnico_id !== (int) $user->id) {
+            throw new AccessDeniedHttpException('Esta instalación no está asignada a usted.');
+        }
+    }
+
+    public static function scopeClientsForTechnician(Builder $query, User $technician): Builder
+    {
+        return $query->whereHas('installations', function (Builder $install) use ($technician) {
+            $install->where('tecnico_id', $technician->id);
+        });
+    }
+
+    private function assignedInstallationQuery(User $technician): Builder
+    {
+        return Installation::query()
+            ->where('tecnico_id', $technician->id)
+            ->whereHas('client', function (Builder $client) {
+                $client->whereNotIn('estado', ['rechazada', 'cancelada', 'baja']);
+            });
+    }
+
+    private function assertStateTransition(Installation $installation, array $fromStates, string $toState): void
+    {
+        if (! in_array($installation->estado, $fromStates, true)) {
+            $actual = $installation->estado;
+            throw new RuntimeException("No se puede cambiar de «{$actual}» a «{$toState}».");
+        }
+    }
+
+    private function resolveClientFullName(Client $client): string
+    {
+        return trim($client->nombres . ' ' . ($client->apellidos ?? ''));
+    }
+
+    private function formatListItem(Client $client): array
+    {
+        $installation = $client->installations->first();
+
+        return [
+            'id'                  => $client->id,
+            'codigo'              => 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT),
+            'nombre_razon_social' => $this->resolveClientFullName($client),
+            'documento'           => $client->dni,
+            'estado'              => $client->estado,
+            'programada'          => $installation?->fechaProgramada()?->toDateString(),
+            'installation_estado' => $installation?->estado,
+            'installation_estado_label' => $installation
+                ? Installation::estadoOperativoLabel($installation->estado)
+                : null,
+            'hora_inicio'         => $installation && $installation->hora_inicio
+                ? substr((string) $installation->hora_inicio, 0, 5)
+                : null,
+        ];
+    }
+
+    private function formatDetail(Client $client): array
+    {
+        $installation = $client->installations->first();
+        $wizard = $installation?->wizard_data ?? [];
+        $installationPayload = InstallationPresenter::embed($installation);
+
+        return [
+            'id'                  => $client->id,
+            'codigo'              => 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT),
+            'nombre_razon_social' => $this->resolveClientFullName($client),
+            'tipo_documento'      => $client->tipo_documento,
+            'documento'           => $client->dni,
+            'telefono_1'          => $client->telefono_1,
+            'direccion'           => $client->direccion,
+            'latitud'             => $client->latitud,
+            'longitud'            => $client->longitud,
+            'estado'              => $client->estado,
+            'service_status'      => $client->service_status,
+            'tecnologia'          => $client->tecnologia,
+            'precio_referencia'   => $client->precio_referencia ? (float) $client->precio_referencia : null,
+            'usuario_pppoe'       => $client->mikrotik_user,
+            'password_pppoe'      => $client->mikrotik_password,
+            'perfil_pppoe'        => $client->mikrotik_profile,
+            'ip_address'          => $client->ip_address,
+            'router'              => $client->router ? [
+                'id'   => $client->router->id,
+                'name' => $client->router->name,
+            ] : null,
+            'plan'                => $client->pppoePlan ? [
+                'id'              => $client->pppoePlan->id,
+                'nombre'          => $client->pppoePlan->nombre,
+                'perfil_mikrotik' => $client->pppoePlan->perfil_mikrotik,
+            ] : null,
+            'ip_pool_address'     => $client->ipPoolAddress ? [
+                'id'     => $client->ipPoolAddress->id,
+                'ip'     => $client->ipPoolAddress->ip,
+                'estado' => $client->ipPoolAddress->estado,
+            ] : null,
+            'installation'        => $installationPayload ? array_merge($installationPayload, [
+                'latitud_instalacion'  => $installation->latitud_instalacion,
+                'longitud_instalacion' => $installation->longitud_instalacion,
+                'codigo_informado'     => $installation->codigo_informado,
+                'error_mikrotik'       => $installation->error_mikrotik,
+            ]) : null,
+            'wizard'              => [
+                'planta_externa' => $wizard['planta_externa'] ?? [],
+                'red_pppoe'      => $wizard['red_pppoe'] ?? [],
+                'equipos'        => $wizard['equipos'] ?? [],
+            ],
+        ];
+    }
+}
