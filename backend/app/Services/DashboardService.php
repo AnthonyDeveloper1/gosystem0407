@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Client;
 use App\Models\Installation;
 use App\Models\MikrotikRouter;
+use App\Models\SupportTicket;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -32,6 +33,21 @@ class DashboardService
             'actividad_7_dias'                => $this->actividad7Dias(),
             'ultimos_clientes'                => $this->ultimosClientes(),
             'ultimas_instalaciones'           => $this->ultimasInstalaciones(),
+            'tickets'                         => $this->ticketsResumen(),
+        ];
+    }
+
+    private function ticketsResumen(): array
+    {
+        $abiertos = SupportTicket::whereIn('estado', [
+            'abierto', 'en_proceso', 'pendiente_cliente', 'reprogramado',
+            'no_responde', 'visita_manana', 'esperando_materiales', 'resuelto',
+        ])->count();
+
+        return [
+            'total_abiertos' => $abiertos,
+            'abiertos'       => SupportTicket::where('estado', 'abierto')->count(),
+            'en_proceso'     => SupportTicket::where('estado', 'en_proceso')->count(),
         ];
     }
 

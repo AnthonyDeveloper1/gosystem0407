@@ -115,10 +115,10 @@ export const OFFICE_MENU = [
     roles: ['admin', 'supervisor', 'atencion_cliente'],
     children: [
       { label: 'Tickets', to: '/atencion/tickets' },
-      { label: 'Nuevo ticket', to: '/soporte/nuevo-ticket', placeholder: true },
-      { label: 'Asignados', to: '/soporte/asignados', placeholder: true },
-      { label: 'En proceso', to: '/soporte/en-proceso', placeholder: true },
-      { label: 'Cerrados', to: '/soporte/cerrados', placeholder: true },
+      { label: 'Nuevo ticket', to: '/soporte/nuevo-ticket' },
+      { label: 'Asignados', to: '/soporte/asignados' },
+      { label: 'En proceso', to: '/soporte/en-proceso' },
+      { label: 'Cerrados', to: '/soporte/cerrados' },
     ],
   },
   {

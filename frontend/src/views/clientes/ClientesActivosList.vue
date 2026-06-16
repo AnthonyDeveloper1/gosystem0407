@@ -545,8 +545,14 @@ async function onRowAction(key, row) {
       break
     case 'historial_pagos':
     case 'cobrar_productos':
-    case 'tickets':
       stubAction(key)
+      break
+    case 'tickets':
+      router.push({
+        name: 'ClienteActivoDetalle',
+        params: { id: row.id },
+        query: { tab: 'tickets' },
+      })
       break
     case 'suspender':
       openModal('suspender', row)

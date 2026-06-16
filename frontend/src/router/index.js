@@ -82,6 +82,30 @@ const routes = [
         meta: { roles: ROLES.office },
       },
       {
+        path: 'atencion/tickets/:id',
+        name: 'TicketDetalle',
+        component: () => import('@/views/atencion/TicketDetalle.vue'),
+        meta: { roles: ROLES.office },
+      },
+      {
+        path: 'soporte/nuevo-ticket',
+        name: 'TicketNuevo',
+        component: () => import('@/views/atencion/TicketForm.vue'),
+        meta: { roles: ROLES.office },
+      },
+      {
+        path: 'soporte/asignados',
+        redirect: { path: '/atencion/tickets', query: { estado: 'en_proceso' } },
+      },
+      {
+        path: 'soporte/en-proceso',
+        redirect: { path: '/atencion/tickets', query: { estado: 'en_proceso' } },
+      },
+      {
+        path: 'soporte/cerrados',
+        redirect: { path: '/atencion/tickets', query: { estado: 'cerrado' } },
+      },
+      {
         path: 'facturacion',
         redirect: '/facturacion/facturas',
       },

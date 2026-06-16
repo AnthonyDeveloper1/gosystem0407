@@ -58,6 +58,16 @@ export function formatDateLima(value) {
   return formatParts(parsed, { dateOnly: true })
 }
 
+export function todayLimaDateString() {
+  const now = new Date()
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: LIMA_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(now)
+}
+
 export function currentLimaMonthYear() {
   const now = new Date()
   return {

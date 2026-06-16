@@ -6,6 +6,7 @@ use App\Models\Client;
 use App\Models\Installation;
 use App\Models\MessageTemplate;
 use App\Models\Prospect;
+use App\Models\SupportTicket;
 use App\Models\User;
 use App\Support\CrmWhatsappPhoneValidator;
 use App\Support\MessageTemplateRenderer;
@@ -23,6 +24,10 @@ class WhatsappEventService
     public const EVENT_TECHNICIAN_ON_WAY = 'technician_on_way';
 
     public const EVENT_INSTALLATION_COMPLETED = 'installation_completed';
+
+    public const EVENT_TICKET_CREATED = 'ticket_created';
+
+    public const EVENT_TICKET_CLOSED = 'ticket_closed';
 
     public function __construct(
         private readonly CrmWhatsappSettingsService $crmSettingsService,
@@ -85,6 +90,54 @@ class WhatsappEventService
                 'installation_id' => $installation->id,
                 'error'           => $e->getMessage(),
             ]);
+        }
+    }
+
+    public function dispatchTicketCreated(SupportTicket $ticket): array
+    {
+        try {
+            return $this->sendTicketEvent(
+                self::EVENT_TICKET_CREATED,
+                $ticket,
+                'Ticket registrado. WhatsApp enviado.',
+                'Ticket registrado. WhatsApp no enviado',
+            );
+        } catch (Throwable $e) {
+            Log::error('WhatsappEventService: error inesperado en ticket_created.', [
+                'ticket_id' => $ticket->id,
+                'error'     => $e->getMessage(),
+            ]);
+
+            return $this->result(
+                sent: false,
+                status: 'failed',
+                reason: 'error interno',
+                userMessage: 'Ticket registrado, pero no se pudo enviar WhatsApp.',
+            );
+        }
+    }
+
+    public function dispatchTicketClosed(SupportTicket $ticket): array
+    {
+        try {
+            return $this->sendTicketEvent(
+                self::EVENT_TICKET_CLOSED,
+                $ticket,
+                'Ticket cerrado. WhatsApp enviado.',
+                'Ticket cerrado. WhatsApp no enviado',
+            );
+        } catch (Throwable $e) {
+            Log::error('WhatsappEventService: error inesperado en ticket_closed.', [
+                'ticket_id' => $ticket->id,
+                'error'     => $e->getMessage(),
+            ]);
+
+            return $this->result(
+                sent: false,
+                status: 'failed',
+                reason: 'error interno',
+                userMessage: 'Ticket cerrado, pero no se pudo enviar WhatsApp.',
+            );
         }
     }
 
@@ -445,6 +498,167 @@ class WhatsappEventService
         }
 
         return CrmWhatsappPhoneValidator::isValid($phone);
+    }
+
+    private function sendTicketEvent(
+        string $event,
+        SupportTicket $ticket,
+        ?string $successUserMessage = null,
+        ?string $failurePrefix = null,
+    ): array {
+        $ticket->loadMissing('client');
+        $client = $ticket->client;
+
+        if (! $client) {
+            return $this->result(
+                sent: false,
+                status: 'skipped',
+                reason: 'sin cliente',
+                userMessage: $successUserMessage ? "{$failurePrefix}: sin cliente." : null,
+            );
+        }
+
+        $crm = $this->crmSettingsService->get();
+        $failureLabel = $failurePrefix ?? 'WhatsApp no enviado';
+
+        if (! $crm->active) {
+            $this->logSkippedTicket($event, $ticket, $client, null, 'CRM WhatsApp inactivo.');
+
+            return $this->result(
+                sent: false,
+                status: 'skipped',
+                reason: 'CRM WhatsApp inactivo',
+                userMessage: $successUserMessage ? "{$failureLabel}: CRM WhatsApp inactivo." : null,
+            );
+        }
+
+        $template = $this->messageTemplateService->findActiveByEvent($event);
+        if (! $template) {
+            $this->logSkippedTicket($event, $ticket, $client, null, "No hay plantilla activa para {$event}.");
+
+            return $this->result(
+                sent: false,
+                status: 'skipped',
+                reason: 'sin plantilla activa',
+                userMessage: $successUserMessage ? "{$failureLabel}: no hay plantilla activa." : null,
+            );
+        }
+
+        if (empty($crm->endpoint_api) || ! $crm->hasApiToken()) {
+            $this->logSkippedTicket($event, $ticket, $client, $template, 'CRM WhatsApp sin endpoint o token configurado.');
+
+            return $this->result(
+                sent: false,
+                status: 'skipped',
+                reason: 'CRM sin configurar',
+                userMessage: $successUserMessage ? "{$failureLabel}: CRM WhatsApp incompleto." : null,
+            );
+        }
+
+        $phone = $ticket->telefono_contacto ?: $client->telefono_1;
+        $variables = $this->buildTicketVariables($ticket, $client, $crm);
+        $message = MessageTemplateRenderer::render($template->content, $variables);
+        $clientPhoneValid = CrmWhatsappPhoneValidator::isValid($phone);
+        $provider = $crm->provider_name ?: 'wificorcloud';
+
+        if ($crm->test_mode) {
+            if (empty($crm->test_phone)) {
+                $this->logSkippedTicket($event, $ticket, $client, $template, 'Número de prueba no configurado en CRM WhatsApp.');
+
+                return $this->result(
+                    sent: false,
+                    status: 'skipped',
+                    reason: 'sin número de prueba',
+                    userMessage: $successUserMessage ? "{$failureLabel}: falta número de prueba en CRM." : null,
+                );
+            }
+            $destination = $crm->test_phone;
+        } else {
+            if (! $clientPhoneValid) {
+                $this->logSkippedTicket($event, $ticket, $client, $template, 'Celular del cliente no válido para WhatsApp.', $message);
+
+                return $this->result(
+                    sent: false,
+                    status: 'skipped',
+                    reason: 'celular del cliente no válido',
+                    userMessage: $successUserMessage ? "{$failureLabel}: celular del cliente no válido." : null,
+                );
+            }
+            $destination = $phone;
+        }
+
+        $sendResult = $this->crmWhatsappService->sendTextMessage(
+            $crm,
+            $destination,
+            $message,
+            'event:' . $event,
+            [
+                'event'         => $event,
+                'template_id'   => $template->id,
+                'template_code' => $template->code,
+                'client_id'     => $client->id,
+                'ticket_id'     => $ticket->id,
+                'provider'      => $provider,
+            ],
+        );
+
+        if ($sendResult['success'] ?? false) {
+            return $this->result(
+                sent: true,
+                status: 'sent',
+                reason: null,
+                userMessage: $successUserMessage,
+            );
+        }
+
+        return $this->result(
+            sent: false,
+            status: 'failed',
+            reason: 'fallo del proveedor',
+            userMessage: $successUserMessage ? "{$failureLabel}: fallo del proveedor." : null,
+        );
+    }
+
+    private function buildTicketVariables(SupportTicket $ticket, Client $client, $crm): array
+    {
+        $supportPhone = config('services.whatsapp.support_phone')
+            ?: $crm->test_phone
+            ?: '';
+
+        return [
+            '{CLIENTE_NOMBRE}'  => $client->nombre_completo,
+            '{CLIENTE_DNI}'     => (string) $client->dni,
+            '{CLIENTE_CELULAR}' => (string) ($ticket->telefono_contacto ?? $client->telefono_1 ?? ''),
+            '{DIRECCION}'       => (string) ($client->direccion ?? ''),
+            '{EMPRESA}'         => (string) config('services.whatsapp.company_name', 'GO! Fibra Óptica'),
+            '{SOPORTE_WA}'      => (string) $supportPhone,
+            '{TICKET_ID}'       => $ticket->numero,
+            '{TIPO_TICKET}'     => SupportTicket::tipoLabel($ticket->tipo),
+            '{ESTADO_TICKET}'   => SupportTicket::estadoLabel($ticket->estado),
+        ];
+    }
+
+    private function logSkippedTicket(
+        string $event,
+        SupportTicket $ticket,
+        Client $client,
+        ?MessageTemplate $template,
+        string $errorMessage,
+        ?string $message = null,
+    ): void {
+        $this->crmWhatsappService->logOutbound([
+            'context'       => 'event:' . $event,
+            'event'         => $event,
+            'template_id'   => $template?->id,
+            'template_code' => $template?->code,
+            'client_id'     => $client->id,
+            'number'        => null,
+            'message'       => $message,
+            'status'        => 'skipped',
+            'error_message' => $errorMessage,
+            'provider'      => null,
+            'metadata'      => ['ticket_id' => $ticket->id],
+        ]);
     }
 
     private function buildInstallationVariables(Client $client, Installation $installation, $crm): array

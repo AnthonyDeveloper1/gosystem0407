@@ -119,6 +119,11 @@ class Client extends Model
         return $this->hasMany(Invoice::class);
     }
 
+    public function supportTickets(): HasMany
+    {
+        return $this->hasMany(SupportTicket::class);
+    }
+
     public function getNombreCompletoAttribute(): string
     {
         return trim($this->nombres . ' ' . ($this->apellidos ?? ''));

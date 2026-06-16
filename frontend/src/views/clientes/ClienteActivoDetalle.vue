@@ -7,6 +7,7 @@ import ClientResumenDataCard from '@/components/clientes/ClientResumenDataCard.v
 import ClientSummaryCards from '@/components/clientes/ClientSummaryCards.vue'
 import ClientServiciosTab from '@/components/clientes/ClientServiciosTab.vue'
 import ClientEvidenciasTab from '@/components/clientes/ClientEvidenciasTab.vue'
+import ClientTicketsTab from '@/components/clientes/ClientTicketsTab.vue'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import activeClientsApi from '@/services/activeClients'
 
@@ -22,7 +23,7 @@ const DETAIL_TABS = [
   { id: 'log', label: 'Log' },
 ]
 
-const PLACEHOLDER_TABS = new Set(['facturacion', 'tickets', 'email_sms', 'documentos', 'estadisticas', 'log'])
+const PLACEHOLDER_TABS = new Set(['facturacion', 'email_sms', 'documentos', 'estadisticas', 'log'])
 
 const route = useRoute()
 
@@ -68,11 +69,16 @@ function onServicioUpdated(data) {
 }
 
 watch(clientId, () => {
-  activeTab.value = 'resumen'
+  activeTab.value = route.query.tab === 'tickets' ? 'tickets' : 'resumen'
   load()
 })
 
-onMounted(load)
+onMounted(() => {
+  if (route.query.tab === 'tickets') {
+    activeTab.value = 'tickets'
+  }
+  load()
+})
 </script>
 
 <template>
@@ -107,6 +113,10 @@ onMounted(load)
 
           <div v-else-if="activeTab === 'evidencias'" class="client-tab-content client-tab-single-column">
             <ClientEvidenciasTab :client-id="clientId" />
+          </div>
+
+          <div v-else-if="activeTab === 'tickets'" class="client-tab-content client-tab-single-column">
+            <ClientTicketsTab :client-id="clientId" />
           </div>
 
           <div

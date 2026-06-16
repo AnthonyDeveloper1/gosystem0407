@@ -25,6 +25,7 @@ use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SmartoltController;
 use App\Http\Controllers\SmartoltSettingController;
 use App\Http\Controllers\TechnicianPortalController;
+use App\Http\Controllers\TicketController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\ZoneController;
 use Illuminate\Support\Facades\Route;
@@ -143,6 +144,21 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::get('facturacion/configuracion', [BillingController::class, 'getConfig']);
         Route::get('facturacion/ciclos', [BillingController::class, 'cycles']);
+
+        Route::get('tickets/catalog', [TicketController::class, 'catalog']);
+        Route::get('tickets/summary', [TicketController::class, 'summary']);
+        Route::get('tickets/abiertos-por-dia', [TicketController::class, 'openByDay']);
+        Route::get('tickets/buscar-clientes', [TicketController::class, 'searchClients']);
+        Route::get('tickets', [TicketController::class, 'index']);
+        Route::post('tickets', [TicketController::class, 'store']);
+        Route::get('tickets/{ticket}', [TicketController::class, 'show']);
+        Route::patch('tickets/{ticket}', [TicketController::class, 'update']);
+        Route::post('tickets/{ticket}/seguimiento', [TicketController::class, 'changeSeguimiento']);
+        Route::post('tickets/{ticket}/estado', [TicketController::class, 'changeEstado']);
+        Route::post('tickets/{ticket}/comentario', [TicketController::class, 'comentario']);
+        Route::post('tickets/{ticket}/cerrar', [TicketController::class, 'cerrar']);
+        Route::post('tickets/{ticket}/reabrir', [TicketController::class, 'reabrir']);
+        Route::get('clients/{client}/tickets', [TicketController::class, 'forClient']);
     });
 
     Route::middleware('role:vendedora,admin,supervisor,atencion_cliente')->group(function () {
