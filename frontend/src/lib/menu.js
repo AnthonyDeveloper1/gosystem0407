@@ -127,6 +127,9 @@ export const OFFICE_MENU = [
     icon: 'cart',
     roles: ['admin', 'supervisor', 'atencion_cliente'],
     children: [
+      { label: 'Dashboard ventas', to: '/ventas/inicio', roles: ['admin', 'supervisor'] },
+      { label: 'Registrar prospecto', to: '/ventas/registrar', roles: ['admin', 'supervisor'] },
+      { label: 'Todos los prospectos', to: '/ventas/mis-prospectos', roles: ['admin', 'supervisor'] },
       { label: 'Prospectos pendientes', to: '/ventas/validacion/pendientes' },
       { label: 'Observados', to: '/ventas/validacion/observados' },
       { label: 'Convertidos', to: '/ventas/validacion/convertidos' },

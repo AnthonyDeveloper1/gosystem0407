@@ -227,12 +227,21 @@ async function testFromForm() {
   feedbackError.value = 'Guarda el router primero para probar la conexión.'
 }
 
-async function deleteRouter(id) {
-  if (!confirm('¿Eliminar este router?')) return
+async function deleteRouter(id, name = '') {
+  const label = name ? `"${name}"` : 'este router'
+  if (!confirm(`¿Eliminar ${label}? Esta acción no se puede deshacer.`)) return
   feedbackMsg.value = ''
   feedbackError.value = ''
   try {
     await settingsApi.deleteRouter(id)
+    delete routerMeta.value[id]
+    delete verifyStatus.value[id]
+    localStorage.setItem(META_KEY, JSON.stringify(routerMeta.value))
+    localStorage.setItem(VERIFY_KEY, JSON.stringify(verifyStatus.value))
+    if (detailRouter.value?.id === id) {
+      detailRouter.value = null
+      showDetailModal.value = false
+    }
     feedbackMsg.value = 'Router eliminado.'
     selectedIds.value = selectedIds.value.filter((x) => x !== id)
     await fetchRouters()
@@ -420,6 +429,9 @@ onMounted(() => {
                     <IconBtn title="Test API" variant="success" :disabled="testingRouterId === r.id" @click="testRouterConnection(r.id)">
                       <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
                     </IconBtn>
+                    <IconBtn title="Eliminar" variant="danger" @click="deleteRouter(r.id, r.name)">
+                      <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                    </IconBtn>
                   </div>
                 </td>
               </tr>
@@ -514,7 +526,7 @@ onMounted(() => {
           <div class="flex gap-2 mt-6 flex-wrap">
             <button type="button" class="btn-primary flex-1 min-w-[120px]" @click="openEdit(detailRouter); showDetailModal = false">Editar</button>
             <button type="button" class="btn-secondary flex-1 min-w-[120px]" @click="openCutScript(detailRouter); showDetailModal = false">Script de corte</button>
-            <button type="button" class="px-4 py-2.5 rounded-xl border border-red-200 text-sm text-red-600 hover:bg-red-50" @click="deleteRouter(detailRouter.id); showDetailModal = false">Eliminar</button>
+            <button type="button" class="px-4 py-2.5 rounded-xl border border-red-200 text-sm text-red-600 hover:bg-red-50" @click="deleteRouter(detailRouter.id, detailRouter.name)">Eliminar</button>
             <button type="button" class="px-4 py-2.5 rounded-xl border border-gray-200 text-sm" @click="showDetailModal = false">Cerrar</button>
           </div>
         </div>

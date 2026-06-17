@@ -17,6 +17,7 @@ return [
         'http://127.0.0.1:3000',
         'http://192.168.120.40:3000',
         'http://192.168.120.6:3000',
+        'https://gosystems.gofibra.pe',
     ],
 
     'allowed_origins_patterns' => [
