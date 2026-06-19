@@ -128,6 +128,8 @@ services:
         condition: service_healthy
     networks:
       - go_internal
+    healthcheck:
+      disable: true
 
   nginx:
     build:
