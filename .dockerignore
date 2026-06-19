@@ -1,0 +1,9 @@
+node_modules
+frontend/node_modules
+frontend/dist
+.git
+.env.prod
+deploy/nginx/certs
+backend/vendor
+backend/storage/logs
+*.log

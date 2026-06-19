@@ -1,0 +1,2 @@
+# Placeholder SSL — reemplazado por certbot si se configura HTTPS local
+# Hasta entonces nginx sirve solo HTTP (default.conf).

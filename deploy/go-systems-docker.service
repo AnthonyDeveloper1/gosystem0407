@@ -1,0 +1,17 @@
+[Unit]
+Description=GO Systems — stack Docker producción
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/gouser/go-systems
+Environment=HOME=/home/gouser
+ExecStart=/home/gouser/go-systems/scripts/deploy-prod.sh
+ExecStop=/usr/bin/docker compose -f /home/gouser/go-systems/docker-compose.prod.yml --env-file /home/gouser/go-systems/.env.prod stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

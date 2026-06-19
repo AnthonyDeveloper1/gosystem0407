@@ -1,12 +1,13 @@
-# Túnel Cloudflare — GO Systems (modo config local)
-# Requiere: cloudflared tunnel login + cloudflared tunnel create go-systems
-# Alternativa más simple: usar token del dashboard (ver start-tunnel.sh)
+# Túnel Cloudflare — GO Systems
+# Modo token (dashboard): Public Hostname → http://127.0.0.1:3000 (tunnel-bridge → nginx :5000)
+# Modo config local (fallback):
 
 tunnel: go-systems
 credentials-file: /home/gouser/.cloudflared/go-systems.json
 
 ingress:
-  # App web (Vite dev con proxy /api → backend :8000)
+  - hostname: gosystems.gofibra.pe
+    service: http://127.0.0.1:3000
   - hostname: sistema.gofibra.pe
     service: http://127.0.0.1:3000
   - service: http_status:404
