@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloudflare Tunnel — GO Systems (sistema.gofibra.pe)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/gouser/go-systems
+ExecStart=/home/gouser/go-systems/deploy/cloudflared/start-tunnel.sh
+Restart=always
+RestartSec=5
+Environment=CLOUDFLARED=/home/gouser/.local/bin/cloudflared
+
+[Install]
+WantedBy=default.target

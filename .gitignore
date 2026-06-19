@@ -29,6 +29,7 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+deploy/cloudflared/tunnel.env
 
 # Laravel / PHP
 vendor/
