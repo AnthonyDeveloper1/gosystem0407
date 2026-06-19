@@ -186,6 +186,12 @@ const routes = [
         meta: { roles: ROLES.tecnico },
       },
       {
+        path: 'tecnico/solicitar-altas',
+        name: 'TecnicoSolicitarAltas',
+        component: () => import('@/views/tecnico/TecnicoSolicitarAltas.vue'),
+        meta: { roles: ROLES.tecnico, title: 'Solicitar Altas' },
+      },
+      {
         path: 'tecnico/instalaciones',
         name: 'TecnicoInstalaciones',
         component: () => import('@/views/instalaciones/InstalacionesList.vue'),
@@ -194,12 +200,30 @@ const routes = [
       {
         path: 'tecnico/instalaciones/:id/atender',
         name: 'TecnicoInstalacionAtender',
-        component: () => import('@/views/instalaciones/InstalacionAtender.vue'),
-        meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Atender instalación' },
+        component: () => import('@/views/tecnico/TecnicoInstalar.vue'),
+        meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Instalar ONU' },
       },
       {
         path: 'tecnico/instalaciones/:id',
         redirect: (to) => `/tecnico/instalaciones/${to.params.id}/atender`,
+      },
+      {
+        path: 'tecnico/perfil',
+        name: 'TecnicoPerfil',
+        component: () => import('@/views/tecnico/TecnicoPerfil.vue'),
+        meta: { roles: ROLES.tecnico, title: 'Mi perfil' },
+      },
+      {
+        path: 'tecnico/tickets',
+        name: 'TecnicoTickets',
+        component: () => import('@/views/tecnico/TecnicoTickets.vue'),
+        meta: { roles: ROLES.tecnico, title: 'Tickets' },
+      },
+      {
+        path: 'tecnico/tickets/:id',
+        name: 'TecnicoTicketDetalle',
+        component: () => import('@/views/tecnico/TecnicoTicketDetalle.vue'),
+        meta: { roles: ROLES.tecnico, title: 'Detalle ticket' },
       },
       {
         path: 'ventas/inicio',

@@ -45,6 +45,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/me', [AuthController::class, 'updateProfile']);
     Route::put('/me/dni', [AuthController::class, 'updateDni']);
     Route::put('/me/password', [AuthController::class, 'updatePassword']);
+    Route::post('/me/avatar', [AuthController::class, 'uploadAvatar']);
+    Route::delete('/me/avatar', [AuthController::class, 'deleteAvatar']);
 
     Route::get('/app-config', [SettingsController::class, 'publicConfig']);
     Route::get('/branding', [BrandingController::class, 'show']);
@@ -82,7 +84,22 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::middleware('role:tecnico')->prefix('tecnico')->group(function () {
         Route::get('resumen', [TechnicianPortalController::class, 'summary']);
+        Route::get('perfil', [TechnicianPortalController::class, 'profile']);
         Route::get('evidence/capabilities', [ClientEvidenceController::class, 'capabilities']);
+        Route::get('altas-disponibles', [TechnicianPortalController::class, 'availableAltas']);
+        Route::get('mis-solicitudes-altas', [TechnicianPortalController::class, 'myAltaClaims']);
+        Route::post('instalaciones/{installation}/solicitar-alta', [TechnicianPortalController::class, 'solicitarAlta']);
+        Route::get('tickets/resumen', [TechnicianPortalController::class, 'ticketsSummary']);
+        Route::get('tickets/disponibles', [TechnicianPortalController::class, 'ticketsDisponibles']);
+        Route::get('tickets/activos', [TechnicianPortalController::class, 'ticketsActivos']);
+        Route::get('tickets/historial', [TechnicianPortalController::class, 'ticketsHistorial']);
+        Route::get('tickets/{ticket}', [TechnicianPortalController::class, 'ticketShow']);
+        Route::post('tickets/{ticket}/aceptar', [TechnicianPortalController::class, 'ticketAceptar']);
+        Route::post('tickets/{ticket}/en-camino', [TechnicianPortalController::class, 'ticketEnCamino']);
+        Route::post('tickets/{ticket}/en-sitio', [TechnicianPortalController::class, 'ticketEnSitio']);
+        Route::post('tickets/{ticket}/finalizar', [TechnicianPortalController::class, 'ticketFinalizar']);
+        Route::get('instalaciones/{client}/onu-preview', [TechnicianPortalController::class, 'onuPreview']);
+        Route::post('instalaciones/{client}/instalar', [TechnicianPortalController::class, 'instalar']);
     });
 
     Route::middleware('role:admin,supervisor,atencion_cliente,tecnico')->group(function () {
@@ -106,6 +123,9 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::get('pending-onus', [InstallationSmartoltController::class, 'pendingOnus']);
             Route::post('link-onu', [InstallationSmartoltController::class, 'linkOnu']);
             Route::post('authorize-onu', [InstallationSmartoltController::class, 'authorizeOnu']);
+            Route::post('retry-network-assignment', [InstallationSmartoltController::class, 'retryNetworkAssignment']);
+            Route::post('provision-pppoe', [InstallationSmartoltController::class, 'provisionPppoe']);
+            Route::post('register-mikrotik-pppoe', [InstallationSmartoltController::class, 'registerMikrotikPppoe']);
         });
     });
 
@@ -158,6 +178,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('tickets/{ticket}/comentario', [TicketController::class, 'comentario']);
         Route::post('tickets/{ticket}/cerrar', [TicketController::class, 'cerrar']);
         Route::post('tickets/{ticket}/reabrir', [TicketController::class, 'reabrir']);
+        Route::post('tickets/{ticket}/asignar-tecnico', [TicketController::class, 'assignTechnician']);
+        Route::get('tickets/tecnicos', [TicketController::class, 'tecnicos']);
         Route::get('clients/{client}/tickets', [TicketController::class, 'forClient']);
     });
 

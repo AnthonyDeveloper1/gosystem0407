@@ -59,6 +59,10 @@ class SmartoltSettingsService
             $payload['authorization_presets'] = $this->normalizeAuthorizationPresets($data['authorization_presets']);
         }
 
+        if (array_key_exists('provisioning_config', $data)) {
+            $payload['provisioning_config'] = $this->normalizeProvisioningConfig($data['provisioning_config']);
+        }
+
         if ($newApiKey !== '') {
             $payload['api_key'] = $newApiKey;
         }
@@ -99,7 +103,65 @@ class SmartoltSettingsService
             'last_test_at'        => $setting->last_test_at?->toIso8601String(),
             'integration_ready'       => $this->isIntegrationReady($setting),
             'authorization_presets'   => $setting->authorization_presets ?? [],
+            'provisioning_config'   => $this->getProvisioningConfig($setting),
             'updated_at'              => $setting->updated_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getProvisioningConfig(?SmartoltSetting $setting = null): array
+    {
+        $setting ??= $this->get();
+
+        return $this->normalizeProvisioningConfig($setting->provisioning_config ?? []);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function defaultProvisioningConfig(): array
+    {
+        return [
+            'enabled'                          => true,
+            'tr069_profile'                    => 'SmartOLT',
+            'mgmt_vlan_id'                     => '3002',
+            'mgmt_vlan_name'                   => 'TR069_MA5608T',
+            'provision_mgmt_ip'                => true,
+            'provision_tr069'                  => true,
+            'provision_wan_pppoe'              => true,
+            'provision_mikrotik_rb'            => true,
+            'resync_after_provision'           => true,
+            'auto_provision_after_authorize'   => true,
+            'resolve_external_id_attempts'     => 3,
+            'resolve_external_id_delay_seconds'=> 5,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function normalizeProvisioningConfig(mixed $value): array
+    {
+        $defaults = $this->defaultProvisioningConfig();
+        if (! is_array($value)) {
+            return $defaults;
+        }
+
+        return [
+            'enabled'                          => (bool) ($value['enabled'] ?? $defaults['enabled']),
+            'tr069_profile'                    => trim((string) ($value['tr069_profile'] ?? $defaults['tr069_profile'])) ?: $defaults['tr069_profile'],
+            'mgmt_vlan_id'                     => trim((string) ($value['mgmt_vlan_id'] ?? $defaults['mgmt_vlan_id'])) ?: $defaults['mgmt_vlan_id'],
+            'mgmt_vlan_name'                   => trim((string) ($value['mgmt_vlan_name'] ?? $defaults['mgmt_vlan_name'])) ?: null,
+            'provision_mgmt_ip'                => (bool) ($value['provision_mgmt_ip'] ?? $defaults['provision_mgmt_ip']),
+            'provision_tr069'                  => (bool) ($value['provision_tr069'] ?? $defaults['provision_tr069']),
+            'provision_wan_pppoe'              => (bool) ($value['provision_wan_pppoe'] ?? $defaults['provision_wan_pppoe']),
+            'provision_mikrotik_rb'            => (bool) ($value['provision_mikrotik_rb'] ?? $defaults['provision_mikrotik_rb']),
+            'resync_after_provision'           => (bool) ($value['resync_after_provision'] ?? $defaults['resync_after_provision']),
+            'auto_provision_after_authorize'   => (bool) ($value['auto_provision_after_authorize'] ?? $defaults['auto_provision_after_authorize']),
+            'resolve_external_id_attempts'     => max(1, (int) ($value['resolve_external_id_attempts'] ?? $defaults['resolve_external_id_attempts'])),
+            'resolve_external_id_delay_seconds'=> max(0, (int) ($value['resolve_external_id_delay_seconds'] ?? $defaults['resolve_external_id_delay_seconds'])),
         ];
     }
 
@@ -109,6 +171,45 @@ class SmartoltSettingsService
     public function getAuthorizationPresets(SmartoltSetting $setting): array
     {
         return $this->normalizeAuthorizationPresets($setting->authorization_presets ?? []);
+    }
+
+    /**
+     * Resuelve el preajuste de autorización SmartOLT para un OLT.
+     *
+     * @return array<string, mixed>
+     */
+    public function resolveAuthorizationPresetForOlt(string $oltId, ?string $onuType = null): array
+    {
+        $oltId = trim($oltId);
+        if ($oltId === '') {
+            throw new \InvalidArgumentException('OLT ID inválido para resolver preajuste.');
+        }
+
+        $presets = $this->getAuthorizationPresets($this->get());
+        $onuType = strtoupper(trim((string) $onuType));
+
+        if ($onuType !== '') {
+            foreach ($presets as $preset) {
+                if ((string) ($preset['olt_id'] ?? '') !== $oltId) {
+                    continue;
+                }
+
+                $presetType = strtoupper(trim((string) ($preset['onu_type'] ?? '')));
+                if ($presetType !== '' && $presetType === $onuType) {
+                    return $preset;
+                }
+            }
+        }
+
+        foreach ($presets as $preset) {
+            if ((string) ($preset['olt_id'] ?? '') === $oltId) {
+                return $preset;
+            }
+        }
+
+        throw new \RuntimeException(
+            "No hay preajuste SmartOLT configurado para OLT {$oltId}. Configure preajustes en Configuración → SmartOLT."
+        );
     }
 
     /**

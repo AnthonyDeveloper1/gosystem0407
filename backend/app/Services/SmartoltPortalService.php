@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\OnuSerialNormalizer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -42,6 +43,14 @@ class SmartoltPortalService
     private const PENDING_PATH_PER_OLT = '/api/onu/unconfigured_onus_for_olt';
 
     private const AUTHORIZE_PATH = '/api/onu/authorize_onu';
+
+    private const ENABLE_TR069_PATH = '/api/onu/enable_tr069';
+
+    private const SET_MGMT_IP_DHCP_PATH = '/api/onu/set_onu_mgmt_ip_dhcp';
+
+    private const SET_WAN_PPPOE_PATH = '/api/onu/set_onu_wan_mode_pppoe';
+
+    private const RESYNC_CONFIG_PATH = '/api/onu/resync_config';
 
     private const PRESETS_CACHE_TTL_SECONDS = 600;
 
@@ -1381,6 +1390,8 @@ class SmartoltPortalService
             'onu_name'           => $raw['name'] ?? $raw['onu_name'] ?? null,
             'sn'                 => $raw['sn'] ?? $raw['serial'] ?? $raw['onu_sn'] ?? $raw['mac'] ?? null,
             'olt'                => $raw['olt_name'] ?? $raw['olt'] ?? null,
+            'olt_id'             => isset($raw['olt_id']) ? (string) $raw['olt_id'] : null,
+            'pon_type'           => strtolower((string) ($raw['pon_type'] ?? $raw['gpon_channel'] ?? $raw['technology'] ?? 'gpon')),
             'board'              => $raw['board'] ?? $raw['slot'] ?? null,
             'port'               => $raw['port'] ?? $raw['pon_port'] ?? null,
             'pon'                => $raw['pon'] ?? $raw['pon_description'] ?? null,
@@ -1648,10 +1659,48 @@ class SmartoltPortalService
     }
 
     /**
+     * Busca la ONU en pendientes y, si no existe, en ONUs ya configuradas/autorizadas.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findOnuBySn(string $sn, bool $refreshIfMissing = true): ?array
+    {
+        $scanned = OnuSerialNormalizer::sanitize($sn);
+        if ($scanned === '') {
+            return null;
+        }
+
+        foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
+            $pending = $this->findPendingOnuBySn($candidate, $refreshIfMissing);
+            if ($pending !== null) {
+                $pending['lookup_source'] = 'pending';
+                $pending['matched_sn'] = $candidate;
+                $pending['scanned_sn'] = $scanned;
+
+                return $pending;
+            }
+        }
+
+        foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
+            $configured = $this->findConfiguredOnuBySn($candidate, $refreshIfMissing);
+            if ($configured !== null) {
+                $configured['matched_sn'] = $candidate;
+                $configured['scanned_sn'] = $scanned;
+
+                return $configured;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public function findPendingOnuBySn(string $sn, bool $refreshIfMissing = true): ?array
     {
+        $sn = strtoupper(trim($sn));
+
         $cached = Cache::get(self::CACHE_PENDING);
         $pending = $this->searchPendingItemInPayload(is_array($cached) ? $cached : null, $sn);
         if ($pending !== null) {
@@ -1670,6 +1719,121 @@ class SmartoltPortalService
     }
 
     /**
+     * @return array<string, mixed>|null
+     */
+    public function findConfiguredOnuBySn(string $sn, bool $refreshIfMissing = true): ?array
+    {
+        $sn = strtoupper(trim($sn));
+        if ($sn === '') {
+            return null;
+        }
+
+        $payload = $this->getConfiguredOnusPayload(false);
+        $match = $this->searchConfiguredOnuInPayload($payload, $sn);
+        if ($match !== null) {
+            return $match;
+        }
+
+        if ($refreshIfMissing) {
+            $payload = $this->getConfiguredOnusPayload(true);
+            $match = $this->searchConfiguredOnuInPayload($payload, $sn);
+            if ($match !== null) {
+                return $match;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    private function searchConfiguredOnuInPayload(array $payload, string $sn): ?array
+    {
+        foreach ($payload['raw_items'] ?? [] as $raw) {
+            if (! is_array($raw)) {
+                continue;
+            }
+
+            $candidate = strtoupper(trim((string) (
+                $raw['sn'] ?? $raw['serial'] ?? $raw['onu_sn'] ?? $raw['mac'] ?? ''
+            )));
+
+            if ($candidate !== $sn && ! OnuSerialNormalizer::matches($candidate, $sn)) {
+                continue;
+            }
+
+            return $this->configuredRawToLinkableOnu($raw);
+        }
+
+        foreach ($payload['items'] ?? [] as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            $itemSn = strtoupper(trim((string) ($item['sn'] ?? '')));
+            if ($itemSn !== $sn && ! OnuSerialNormalizer::matches($itemSn, $sn)) {
+                continue;
+            }
+
+            return $this->configuredItemToLinkableOnu($item);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    private function configuredRawToLinkableOnu(array $raw): array
+    {
+        $oltId = isset($raw['olt_id']) ? (string) $raw['olt_id'] : null;
+        $oltName = $raw['olt_name'] ?? $raw['olt'] ?? null;
+        $authDate = $raw['authorization_date'] ?? $raw['authorized_at'] ?? $raw['auth_date'] ?? null;
+
+        return [
+            'id'                  => $raw['unique_external_id'] ?? $raw['external_id'] ?? $raw['id'] ?? null,
+            'sn'                  => strtoupper(trim((string) ($raw['sn'] ?? $raw['serial'] ?? $raw['onu_sn'] ?? $raw['mac'] ?? ''))),
+            'olt'                 => $oltName,
+            'olt_id'              => $oltId,
+            'board'               => $raw['board'] ?? $raw['slot'] ?? null,
+            'port'                => $raw['port'] ?? $raw['pon_port'] ?? null,
+            'pon_type'            => strtolower((string) ($raw['pon_type'] ?? $raw['gpon_channel'] ?? $raw['technology'] ?? 'gpon')),
+            'onu_type'            => $raw['onu_type'] ?? $raw['onu_type_name'] ?? $raw['onu_model'] ?? null,
+            'status'              => 'Autorizada',
+            'authorization_date'  => $authDate,
+            'lookup_source'       => 'configured',
+            'already_authorized'  => true,
+            'raw'                 => $this->summarizePendingOnuRaw($raw),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    private function configuredItemToLinkableOnu(array $item): array
+    {
+        return [
+            'id'                 => $item['id'] ?? null,
+            'sn'                 => strtoupper(trim((string) ($item['sn'] ?? ''))),
+            'olt'                => $item['olt'] ?? null,
+            'olt_id'             => $item['olt_id'] ?? null,
+            'board'              => $item['board'] ?? null,
+            'port'               => $item['port'] ?? null,
+            'pon_type'           => strtolower((string) ($item['pon_type'] ?? 'gpon')),
+            'onu_type'           => $item['onu_type'] ?? null,
+            'status'             => $item['status'] ?? 'Autorizada',
+            'authorization_date' => $item['authorization_date'] ?? null,
+            'lookup_source'      => 'configured',
+            'already_authorized' => true,
+            'raw'                => $item,
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>|null  $payload
      * @return array<string, mixed>|null
      */
@@ -1684,7 +1848,8 @@ class SmartoltPortalService
                 continue;
             }
 
-            if (strtoupper((string) ($item['sn'] ?? '')) === $sn) {
+            $itemSn = strtoupper((string) ($item['sn'] ?? ''));
+            if ($itemSn === $sn || OnuSerialNormalizer::matches($itemSn, $sn)) {
                 return $item;
             }
         }
@@ -1705,12 +1870,8 @@ class SmartoltPortalService
             throw new RuntimeException('El preajuste seleccionado pertenece a otro OLT.');
         }
 
-        $presetOnuType = trim((string) ($preset['onu_type'] ?? ''));
-        $pendingOnuType = trim((string) ($pending['onu_type'] ?? ''));
-
-        if ($presetOnuType !== '' && $pendingOnuType !== '' && strcasecmp($presetOnuType, $pendingOnuType) !== 0) {
-            throw new RuntimeException('El tipo de ONU del preajuste no coincide con la ONU pendiente.');
-        }
+        // El tipo de ONU enviado a SmartOLT es el detectado en la ONU pendiente
+        // (buildAuthorizeOnuPayload). El preajuste aporta VLAN, zona, perfiles, etc.
     }
 
     /**
@@ -2159,5 +2320,156 @@ class SmartoltPortalService
         }
 
         return array_keys($value) === range(0, count($value) - 1);
+    }
+
+    public function resolveOnuExternalIdBySn(
+        string $sn,
+        ?string $oltId = null,
+        ?string $board = null,
+        ?string $port = null,
+    ): ?string {
+        $this->assertIntegrationReady();
+
+        $sn = strtoupper(trim($sn));
+        if ($sn === '') {
+            return null;
+        }
+
+        $query = array_filter([
+            'olt_id' => trim((string) $oltId) !== '' ? trim((string) $oltId) : null,
+            'board'  => trim((string) $board) !== '' ? trim((string) $board) : null,
+            'port'   => trim((string) $port) !== '' ? trim((string) $port) : null,
+        ]);
+
+        try {
+            $setting = $this->settingsService->get();
+            $baseUrl = $this->smartoltService->resolveBaseUrl($setting->base_url);
+            $url = $this->smartoltService->buildApiUrl($baseUrl, self::CONFIGURED_PATH);
+            if ($query !== []) {
+                $url .= '?' . http_build_query($query);
+            }
+
+            $http = \Illuminate\Support\Facades\Http::withHeaders(
+                $this->smartoltService->buildHeaders($setting->decrypted_api_key)
+            )->timeout(90);
+
+            if (app()->environment('local')) {
+                $http = $http->withoutVerifying();
+            }
+
+            $body = $http->get($url)->json();
+            $items = $body['onus'] ?? $body['response'] ?? [];
+
+            if (! is_array($items)) {
+                return null;
+            }
+
+            foreach ($items as $row) {
+                if (! is_array($row)) {
+                    continue;
+                }
+
+                $candidateSn = strtoupper(trim((string) ($row['sn'] ?? $row['serial'] ?? '')));
+                if ($candidateSn !== $sn) {
+                    continue;
+                }
+
+                $externalId = trim((string) ($row['unique_external_id'] ?? $row['onu_external_id'] ?? ''));
+                if ($externalId !== '') {
+                    return $externalId;
+                }
+
+                return $sn;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SmartOLT resolve external id failed', ['sn' => $sn, 'error' => $e->getMessage()]);
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    public function setOnuMgmtIpDhcp(string $externalId, array $config): array
+    {
+        $vlan = trim((string) ($config['mgmt_vlan_id'] ?? '3002'));
+
+        return $this->callOnuAction(self::SET_MGMT_IP_DHCP_PATH, $externalId, array_filter([
+            'vlan'            => $vlan,
+            'tr069_profile'   => (string) ($config['tr069_profile'] ?? 'SmartOLT'),
+            'mgmt_ip_mode'    => 'DHCP',
+        ]));
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    public function enableOnuTr069(string $externalId, array $config): array
+    {
+        return $this->callOnuAction(self::ENABLE_TR069_PATH, $externalId, [
+            'tr069_profile' => (string) ($config['tr069_profile'] ?? 'SmartOLT'),
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function setOnuWanModePppoe(string $externalId, string $username, string $password): array
+    {
+        return $this->callOnuAction(self::SET_WAN_PPPOE_PATH, $externalId, [
+            'username' => $username,
+            'password' => $password,
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function resyncOnuConfig(string $externalId): array
+    {
+        return $this->callOnuAction(self::RESYNC_CONFIG_PATH, $externalId, []);
+    }
+
+    /**
+     * @param  array<string, string>  $form
+     * @return array<string, mixed>
+     */
+    private function callOnuAction(string $pathTemplate, string $externalId, array $form): array
+    {
+        $this->assertIntegrationReady();
+
+        $externalId = preg_replace('/[^A-Za-z0-9]/', '', trim($externalId)) ?? '';
+        if ($externalId === '') {
+            throw new RuntimeException('ONU external ID inválido.');
+        }
+
+        $path = rtrim($pathTemplate, '/') . '/' . $externalId;
+        $setting = $this->settingsService->get();
+        $baseUrl = $this->smartoltService->resolveBaseUrl($setting->base_url);
+        $urlCalled = $this->smartoltService->buildApiUrl((string) $baseUrl, $path);
+
+        $response = $this->smartoltService->requestForm('POST', $path, $form);
+        $body = $response['body'];
+        $message = $this->extractSmartoltMessage($body);
+        $success = ($response['ok'] ?? false)
+            && ($body['status'] ?? false) !== false
+            && strtolower((string) ($body['response_code'] ?? 'success')) !== 'error';
+
+        if (! $success) {
+            throw new RuntimeException($message ?: 'SmartOLT rechazó la operación.');
+        }
+
+        return [
+            'success'    => true,
+            'message'    => $message ?: 'Operación completada en SmartOLT.',
+            'endpoint'   => $path,
+            'url_called' => $urlCalled,
+            'status_code'=> $response['status'] ?? null,
+            'payload'    => $form,
+            'response'   => $body,
+        ];
     }
 }

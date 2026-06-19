@@ -205,10 +205,28 @@ export const OFFICE_MENU = [
 export const TECNICO_MENU = [
   { id: 'inicio', label: 'Dashboard técnico', icon: 'grid', to: '/tecnico/inicio' },
   {
+    id: 'solicitar-altas',
+    label: 'Solicitar Altas',
+    icon: 'clipboard',
+    to: '/tecnico/solicitar-altas',
+  },
+  {
     id: 'instalaciones',
     label: 'Mis instalaciones',
     icon: 'wrench',
     to: '/tecnico/instalaciones',
+  },
+  {
+    id: 'tickets',
+    label: 'Tickets',
+    icon: 'ticket',
+    to: '/tecnico/tickets',
+  },
+  {
+    id: 'perfil',
+    label: 'Mi perfil',
+    icon: 'user',
+    to: '/tecnico/perfil',
   },
 ]
 
