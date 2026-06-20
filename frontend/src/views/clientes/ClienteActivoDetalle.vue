@@ -8,7 +8,11 @@ import ClientSummaryCards from '@/components/clientes/ClientSummaryCards.vue'
 import ClientServiciosTab from '@/components/clientes/ClientServiciosTab.vue'
 import ClientEvidenciasTab from '@/components/clientes/ClientEvidenciasTab.vue'
 import ClientTicketsTab from '@/components/clientes/ClientTicketsTab.vue'
-import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
+import ClientFacturacionTab from '@/components/clientes/ClientFacturacionTab.vue'
+import ClientEmailSmsTab from '@/components/clientes/ClientEmailSmsTab.vue'
+import ClientDocumentosTab from '@/components/clientes/ClientDocumentosTab.vue'
+import ClientEstadisticasTab from '@/components/clientes/ClientEstadisticasTab.vue'
+import ClientLogTab from '@/components/clientes/ClientLogTab.vue'
 import activeClientsApi from '@/services/activeClients'
 
 const DETAIL_TABS = [
@@ -23,7 +27,7 @@ const DETAIL_TABS = [
   { id: 'log', label: 'Log' },
 ]
 
-const PLACEHOLDER_TABS = new Set(['facturacion', 'email_sms', 'documentos', 'estadisticas', 'log'])
+const VALID_TABS = new Set(DETAIL_TABS.map((t) => t.id))
 
 const route = useRoute()
 
@@ -33,7 +37,10 @@ const loading = ref(true)
 const error = ref('')
 const activeTab = ref('resumen')
 
-const isPlaceholderTab = computed(() => PLACEHOLDER_TABS.has(activeTab.value))
+function resolveTabFromRoute() {
+  const tab = String(route.query.tab || '')
+  return VALID_TABS.has(tab) ? tab : 'resumen'
+}
 
 async function refreshConexion() {
   if (!client.value?.id) return
@@ -68,15 +75,22 @@ function onServicioUpdated(data) {
   refreshConexion()
 }
 
+function onClientUpdated(data) {
+  client.value = { ...data, estado_conexion: client.value?.estado_conexion ?? 'consultando' }
+  refreshConexion()
+}
+
 watch(clientId, () => {
-  activeTab.value = route.query.tab === 'tickets' ? 'tickets' : 'resumen'
+  activeTab.value = resolveTabFromRoute()
   load()
 })
 
+watch(() => route.query.tab, () => {
+  activeTab.value = resolveTabFromRoute()
+})
+
 onMounted(() => {
-  if (route.query.tab === 'tickets') {
-    activeTab.value = 'tickets'
-  }
+  activeTab.value = resolveTabFromRoute()
   load()
 })
 </script>
@@ -119,20 +133,24 @@ onMounted(() => {
             <ClientTicketsTab :client-id="clientId" />
           </div>
 
-          <div
-            v-else-if="isPlaceholderTab"
-            class="client-tab-content client-tab-single-column client-detail-page__placeholder section-card text-center py-10"
-          >
-            <header class="section-card-header">
-              <div class="section-card-header__main">
-                <SectionHeaderIcon title="Próximamente" />
-                <h3 class="section-card-title">Próximamente</h3>
-              </div>
-            </header>
-            <div class="section-card-body py-8">
-              <p class="font-medium text-gray-700">Disponible próximamente</p>
-              <p class="text-gray-400 mt-1">Esta sección se habilitará en una próxima versión.</p>
-            </div>
+          <div v-else-if="activeTab === 'facturacion'" class="client-tab-content client-tab-single-column">
+            <ClientFacturacionTab :client-id="clientId" />
+          </div>
+
+          <div v-else-if="activeTab === 'email_sms'" class="client-tab-content client-tab-single-column">
+            <ClientEmailSmsTab :client="client" @updated="onClientUpdated" />
+          </div>
+
+          <div v-else-if="activeTab === 'documentos'" class="client-tab-content client-tab-single-column">
+            <ClientDocumentosTab :client-id="clientId" />
+          </div>
+
+          <div v-else-if="activeTab === 'estadisticas'" class="client-tab-content client-tab-single-column">
+            <ClientEstadisticasTab :client-id="clientId" />
+          </div>
+
+          <div v-else-if="activeTab === 'log'" class="client-tab-content client-tab-single-column">
+            <ClientLogTab :client-id="clientId" />
           </div>
         </div>
       </div>

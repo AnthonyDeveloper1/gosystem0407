@@ -5,6 +5,8 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BackupController;
 use App\Http\Controllers\BrandingController;
 use App\Http\Controllers\BillingController;
+use App\Http\Controllers\ClientActionLogController;
+use App\Http\Controllers\ClientContractController;
 use App\Http\Controllers\ClientController;
 use App\Http\Controllers\ClientEvidenceController;
 use App\Http\Controllers\CrmWhatsappSettingsController;
@@ -110,6 +112,14 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::get('instalaciones/summary', [InstallationController::class, 'summary']);
         Route::get('instalaciones/{client}', [InstallationController::class, 'show']);
+        Route::post('instalaciones/{client}/programar', [InstallationController::class, 'programar'])
+            ->middleware('role:admin,supervisor,atencion_cliente');
+        Route::post('instalaciones/{client}/reprogramar', [InstallationController::class, 'reprogramar'])
+            ->middleware('role:admin,supervisor,atencion_cliente');
+        Route::post('instalaciones/{client}/rechazar', [InstallationController::class, 'rechazar'])
+            ->middleware('role:admin,supervisor,atencion_cliente');
+        Route::post('instalaciones/{client}/cancelar', [InstallationController::class, 'cancelarInstalacion'])
+            ->middleware('role:admin,supervisor,atencion_cliente');
         Route::post('instalaciones/{client}/iniciar', [InstallationController::class, 'iniciar']);
         Route::put('instalaciones/{client}/paso-1', [InstallationController::class, 'paso1']);
         Route::put('instalaciones/{client}/paso-2', [InstallationController::class, 'paso2']);
@@ -138,6 +148,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('clients/pre-alta', [ClientController::class, 'storePreAlta']);
 
         Route::delete('clients/{client}/evidence/{evidence}', [ClientEvidenceController::class, 'destroy']);
+        Route::delete('clients/{client}/contracts/{contract}', [ClientContractController::class, 'destroy'])
+            ->middleware('role:admin,supervisor');
 
         Route::delete('instalaciones/{installation}/delete-with-client', [InstallationController::class, 'deleteWithClient'])
             ->middleware('role:admin,supervisor');
@@ -148,15 +160,25 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('instalaciones/{client}/completar', [InstallationController::class, 'completar']);
         Route::delete('instalaciones/{client}', [InstallationController::class, 'destroy']);
 
+        Route::get('client-evidence', [ClientEvidenceController::class, 'indexGlobal']);
+        Route::get('client-contracts', [ClientContractController::class, 'indexGlobal']);
+
         Route::get('clientes-activos/mapa', [ActiveClientController::class, 'mapa']);
         Route::get('clientes-activos/conexiones', [ActiveClientController::class, 'conexiones']);
         Route::get('clientes-activos', [ActiveClientController::class, 'index']);
         Route::get('clientes-activos/{client}', [ActiveClientController::class, 'show']);
+        Route::get('clientes-activos/{client}/estadisticas', [ActiveClientController::class, 'estadisticas']);
+        Route::get('clientes-activos/{client}/activity-log', [ClientActionLogController::class, 'index']);
         Route::get('clientes-activos/{client}/ip-pools/{ip_pool}/addresses', [ActiveClientController::class, 'poolAddresses']);
         Route::put('clientes-activos/{client}/servicio', [ActiveClientController::class, 'updateServicio']);
         Route::put('clientes-activos/{client}/coordenadas', [ActiveClientController::class, 'updateCoordenadas']);
+        Route::put('clientes-activos/{client}/notificaciones', [ActiveClientController::class, 'updateNotificaciones']);
         Route::post('clientes-activos/{client}/liberar-ip', [ActiveClientController::class, 'liberarIp']);
         Route::post('clientes-activos/{client}/cancelar', [ActiveClientController::class, 'cancelar']);
+
+        Route::get('clients/{client}/contracts', [ClientContractController::class, 'index']);
+        Route::post('clients/{client}/contracts', [ClientContractController::class, 'store']);
+        Route::put('clients/{client}/contracts/{contract}', [ClientContractController::class, 'update']);
 
         Route::get('facturas', [InvoiceController::class, 'index']);
         Route::get('facturas/{invoice}', [InvoiceController::class, 'show']);

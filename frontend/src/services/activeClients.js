@@ -55,6 +55,18 @@ export default {
     return api.put(`/clientes-activos/${clientId}/servicio`, payload)
   },
 
+  updateNotificaciones(clientId, payload) {
+    return api.put(`/clientes-activos/${clientId}/notificaciones`, payload)
+  },
+
+  estadisticas(clientId) {
+    return api.get(`/clientes-activos/${clientId}/estadisticas`)
+  },
+
+  activityLog(clientId, params = {}) {
+    return api.get(`/clientes-activos/${clientId}/activity-log`, { params })
+  },
+
   poolAddresses(clientId, poolId) {
     return api.get(`/clientes-activos/${clientId}/ip-pools/${poolId}/addresses`)
   },

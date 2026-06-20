@@ -199,4 +199,38 @@ class ActiveClientController extends Controller
             'data'    => $data,
         ]);
     }
+
+    public function updateNotificaciones(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'email'          => ['nullable', 'email', 'max:150'],
+            'telefono_1'     => ['nullable', 'string', 'max:20'],
+            'telefono_2'     => ['nullable', 'string', 'max:20'],
+            'aviso_whatsapp' => ['nullable', 'boolean'],
+            'aviso_email'    => ['nullable', 'boolean'],
+        ]);
+
+        try {
+            $data = $this->service->updateNotificaciones($client, $request->user(), $validated);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Preferencias de contacto actualizadas.',
+            'data'    => $data,
+        ]);
+    }
+
+    public function estadisticas(Client $client): JsonResponse
+    {
+        try {
+            $data = $this->service->estadisticas($client);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['data' => $data]);
+    }
 }

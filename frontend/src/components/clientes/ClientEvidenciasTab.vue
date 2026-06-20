@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useAuthStore } from '@/store/auth'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import EvidencePhotoPicker from '@/components/clientes/EvidencePhotoPicker.vue'
 import clientEvidenceApi, { EVIDENCE_TYPE_OPTIONS, validateImageFile } from '@/services/clientEvidence'
@@ -8,6 +9,9 @@ import { formatDateTimeLima } from '@/utils/dateFormat'
 const props = defineProps({
   clientId: { type: [String, Number], required: true },
 })
+
+const auth = useAuthStore()
+const canDelete = computed(() => auth.hasRole(['admin', 'supervisor']))
 
 const items = ref([])
 const salesContext = ref(null)
@@ -152,6 +156,18 @@ function downloadEvidence(item) {
   document.body.removeChild(link)
 }
 
+async function removeEvidence(item) {
+  if (!canDelete.value || !confirm(`¿Eliminar evidencia "${item.title}"?`)) return
+  try {
+    await clientEvidenceApi.remove(props.clientId, item.id)
+    successMsg.value = 'Evidencia eliminada.'
+    closeDetail()
+    await load()
+  } catch (e) {
+    error.value = e.response?.data?.message ?? 'No se pudo eliminar la evidencia.'
+  }
+}
+
 onMounted(async () => {
   await loadCapabilities()
   await load()
@@ -288,6 +304,7 @@ onMounted(async () => {
         </div>
         <img :src="selected.file_url" :alt="selected.title" class="w-full rounded-lg border border-gray-200" />
         <div class="flex gap-2 justify-end mt-4">
+          <button v-if="canDelete" type="button" class="btn-secondary !text-xs text-red-600" @click="removeEvidence(selected)">Eliminar</button>
           <button type="button" class="btn-secondary !text-xs" @click="downloadEvidence(selected)">Descargar</button>
           <button type="button" class="btn-primary !text-xs" @click="closeDetail">Cerrar</button>
         </div>

@@ -1,23 +1,33 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import InstallationActionsMenu from '@/components/instalaciones/InstallationActionsMenu.vue'
 import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
 import installationsApi from '@/services/installations'
+import api from '@/services/api'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima } from '@/utils/dateFormat'
+import {
+  INSTALLATION_BUCKETS,
+  resolveInstallationBucket,
+  displayInstallationEstado,
+  matchesInstallationBucket,
+} from '@/lib/installationBuckets'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
 const tecnicoMode = computed(() => Boolean(route.meta.tecnicoMode))
+const activeBucket = computed(() => (tecnicoMode.value ? 'solicitudes' : resolveInstallationBucket(route)))
+const bucketMeta = computed(() => INSTALLATION_BUCKETS[activeBucket.value] ?? INSTALLATION_BUCKETS.solicitudes)
 const listBasePath = computed(() => (tecnicoMode.value ? '/tecnico/instalaciones' : '/instalaciones'))
 const canAdminPurge = computed(() => !tecnicoMode.value && (auth.isAdmin || auth.isSupervisor))
 const DELETE_ALL_PHRASE = 'ELIMINAR TODO'
 
 const rows = ref([])
+const catalogTecnicos = ref([])
 const pendingSummary = ref({ pendientes_count: 0, items: [] })
 const loading = ref(true)
 const error = ref('')
@@ -37,7 +47,7 @@ const dateTo = ref('')
 const atenderForm = reactive({
   factibilidad: 'pendiente',
   cobertura: false,
-  tecnico: '',
+  tecnico_id: '',
   fecha: '',
   hora_inicio: '09:00',
   hora_fin: '11:00',
@@ -73,30 +83,8 @@ function menuItem(key, label, tone) {
   return { key, label, tone, icon: ACTION_ICONS[key] ?? '' }
 }
 
-const INSTALLATION_ESTADO_LABELS = {
-  pendiente: 'Pendiente',
-  en_camino: 'En camino',
-  en_proceso: 'En proceso',
-  observado: 'Observado',
-  finalizado: 'Finalizado',
-  completado: 'Completada',
-}
-
 function displayEstado(row) {
-  if (row.estado === 'rechazada') return 'Rechazada'
-  if (row.estado === 'cancelada') return 'Cancelada'
-
-  const inst = row.installation
-  if (inst?.estado && INSTALLATION_ESTADO_LABELS[inst.estado]) {
-    return INSTALLATION_ESTADO_LABELS[inst.estado]
-  }
-  if (inst?.estado_label) return inst.estado_label
-
-  if (row.estado === 'instalada' || row.estado === 'activo') return 'Instalada'
-  if (row.estado === 'programada') return 'Programada'
-  if ((inst?.fecha_programada || inst?.fecha) && row.estado === 'pendiente_instalacion') return 'Programada'
-
-  return 'Pendiente'
+  return displayInstallationEstado(row)
 }
 
 function estadoTone(row) {
@@ -268,6 +256,7 @@ const tecnicos = computed(() => {
 const filteredRows = computed(() => {
   const q = search.value.trim().toLowerCase()
   return rows.value.filter((row) => {
+    if (!tecnicoMode.value && !matchesInstallationBucket(row, activeBucket.value)) return false
     if (q) {
       const haystack = [row.nombre_razon_social, row.documento, row.telefono_1, row.codigo].join(' ').toLowerCase()
       if (!haystack.includes(q)) return false
@@ -366,7 +355,7 @@ function resetActionForms(row) {
   Object.assign(atenderForm, {
     factibilidad: 'pendiente',
     cobertura: false,
-    tecnico: row.installation?.tecnico?.name ?? '',
+    tecnico_id: row.installation?.tecnico?.id ?? '',
     fecha: row.installation?.fecha ?? '',
     hora_inicio: row.installation?.hora_inicio ?? '09:00',
     hora_fin: row.installation?.hora_fin ?? '11:00',
@@ -490,12 +479,58 @@ async function confirmDeleteAll() {
 }
 
 async function submitAction(type) {
+  if (!modal.value?.row) return
   actionLoading.value = true
+  error.value = ''
   infoMsg.value = ''
-  await new Promise((r) => setTimeout(r, 400))
-  actionLoading.value = false
-  closeModal()
-  infoMsg.value = `Acción «${type}» registrada en interfaz. Conectar API de pre-instalación en la siguiente fase.`
+  const clientId = modal.value.row.id
+
+  try {
+    if (type === 'atender') {
+      await installationsApi.programar(clientId, {
+        factibilidad: atenderForm.factibilidad,
+        cobertura_verificada: atenderForm.cobertura,
+        tecnico_id: atenderForm.tecnico_id || null,
+        fecha_programada_instalacion: atenderForm.fecha || null,
+        hora_inicio: atenderForm.hora_inicio,
+        hora_fin: atenderForm.hora_fin,
+        notas: atenderForm.notas,
+      })
+      infoMsg.value = 'Pre-instalación registrada correctamente.'
+    } else if (type === 'reprogramar') {
+      if (!reprogramarForm.fecha) {
+        error.value = 'Indique la nueva fecha.'
+        return
+      }
+      await installationsApi.reprogramar(clientId, reprogramarForm)
+      infoMsg.value = 'Instalación reprogramada.'
+    } else if (type === 'rechazar') {
+      await installationsApi.rechazar(clientId, rechazarForm.motivo.trim())
+      infoMsg.value = 'Solicitud rechazada.'
+    } else if (type === 'cancelar') {
+      await installationsApi.cancelar(clientId, {
+        motivo: cancelarForm.motivo,
+        confirmado: true,
+      })
+      infoMsg.value = 'Solicitud cancelada.'
+    }
+    closeModal()
+    await load()
+  } catch (e) {
+    error.value = e.response?.data?.message ?? 'No se pudo completar la acción.'
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function loadCatalog() {
+  if (tecnicoMode.value) return
+  try {
+    const { data } = await api.get('/clients/catalog')
+    catalogTecnicos.value = data.tecnicos ?? []
+  } catch {
+    catalogTecnicos.value = []
+  }
 }
 
 async function load() {
@@ -503,8 +538,9 @@ async function load() {
   error.value = ''
   infoMsg.value = ''
   try {
+    const listParams = tecnicoMode.value ? {} : { bucket: activeBucket.value }
     const [{ data: listRes }, { data: summaryRes }] = await Promise.all([
-      installationsApi.list(),
+      installationsApi.list(listParams),
       installationsApi.summary().catch(() => ({ data: { data: { pendientes_count: 0, items: [] } } })),
     ])
     rows.value = listRes.data ?? []
@@ -517,17 +553,29 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await loadCatalog()
+  await load()
+})
+
+watch(
+  () => route.path,
+  (path, prev) => {
+    if (path !== prev && path.startsWith('/instalaciones')) {
+      load()
+    }
+  },
+)
 </script>
 
 <template>
   <div class="page-content">
     <ModuleHeader
       :eyebrow="tecnicoMode ? 'Portal técnico' : 'Instalaciones'"
-      :title="tecnicoMode ? 'Mis instalaciones' : 'Gestión de Instalaciones'"
+      :title="tecnicoMode ? 'Mis instalaciones' : bucketMeta.title"
       :subtitle="tecnicoMode
         ? 'Módulo central de instalaciones filtrado por tus asignaciones.'
-        : 'Validación, programación y seguimiento de pre-instalaciones.'"
+        : bucketMeta.subtitle"
     >
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="router.push(tecnicoMode ? '/tecnico/inicio' : '/dashboard')">
@@ -553,7 +601,7 @@ onMounted(load)
     <div v-if="infoMsg" class="alert-success">{{ infoMsg }}</div>
 
     <div
-      v-if="!tecnicoMode && pendingSummary.pendientes_count > 0"
+      v-if="!tecnicoMode && activeBucket === 'solicitudes' && pendingSummary.pendientes_count > 0"
       class="mb-4 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3"
     >
       <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -804,9 +852,9 @@ onMounted(load)
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="field__label">Técnico asignado</label>
-                <select v-model="atenderForm.tecnico" class="input !py-2 !text-sm">
+                <select v-model="atenderForm.tecnico_id" class="input !py-2 !text-sm">
                   <option value="">Sin asignar</option>
-                  <option v-for="t in tecnicos.filter((x) => x !== 'Sin asignar')" :key="t" :value="t">{{ t }}</option>
+                  <option v-for="t in catalogTecnicos" :key="t.id" :value="t.id">{{ t.name }}</option>
                 </select>
               </div>
               <div>

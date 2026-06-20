@@ -50,6 +50,18 @@ class ActiveClientService
             });
         }
 
+        if (! empty($filters['router_id'])) {
+            $query->where('mikrotik_router_id', (int) $filters['router_id']);
+        }
+
+        if (! empty($filters['plan_id'])) {
+            $query->where('pppoe_plan_id', (int) $filters['plan_id']);
+        }
+
+        if (! empty($filters['service_status'])) {
+            $query->where('service_status', $filters['service_status']);
+        }
+
         $clients = $query->orderByDesc('updated_at')->get();
 
         return $clients->map(fn (Client $c) => $this->formatListItem($c))->values()->all();
@@ -688,6 +700,10 @@ class ActiveClientService
         ] : null;
 
         $item['email'] = $client->email;
+        $item['telefono_2'] = $client->telefono_2;
+        $item['telefono_3'] = $client->telefono_3;
+        $item['aviso_whatsapp'] = (bool) $client->aviso_whatsapp;
+        $item['aviso_email'] = (bool) $client->aviso_email;
         $item['mikrotik_password'] = $client->mikrotik_password;
         $item['mikrotik_profile'] = $client->mikrotik_profile;
         $item['notas_tecnicas'] = $client->notas_tecnicas;
@@ -718,6 +734,54 @@ class ActiveClientService
         ];
 
         return $item;
+    }
+
+    public function updateNotificaciones(Client $client, User $user, array $data): array
+    {
+        $this->ensureActiveClient($client);
+
+        $client->update([
+            'email'           => $data['email'] ?? $client->email,
+            'telefono_1'      => $data['telefono_1'] ?? $client->telefono_1,
+            'telefono_2'      => $data['telefono_2'] ?? $client->telefono_2,
+            'aviso_whatsapp'  => (bool) ($data['aviso_whatsapp'] ?? $client->aviso_whatsapp),
+            'aviso_email'     => (bool) ($data['aviso_email'] ?? $client->aviso_email),
+        ]);
+
+        $this->log($client, $user, 'notificaciones_actualizadas', 'ok', 'Preferencias de contacto actualizadas');
+
+        return $this->formatDetail($client->fresh($this->detailRelations()));
+    }
+
+    public function estadisticas(Client $client): array
+    {
+        $this->ensureActiveClient($client);
+
+        $invoices = $client->invoices();
+        $tickets = $client->supportTickets();
+
+        $totalFacturado = (float) (clone $invoices)->whereIn('estado', ['pendiente', 'pagada', 'vencida', 'cortada'])->sum('total');
+        $totalPagado = (float) (clone $invoices)->where('estado', 'pagada')->sum('total');
+        $pendiente = (float) (clone $invoices)->where('estado', 'pendiente')->sum('total');
+
+        $mesesActivo = $client->fecha_instalacion
+            ? max(1, $client->fecha_instalacion->diffInMonths(now()))
+            : 0;
+
+        return [
+            'meses_activo'        => $mesesActivo,
+            'total_facturado'     => $totalFacturado,
+            'total_pagado'        => $totalPagado,
+            'saldo_pendiente'     => $pendiente,
+            'facturas_total'      => $invoices->count(),
+            'facturas_pendientes' => (clone $invoices)->where('estado', 'pendiente')->count(),
+            'facturas_pagadas'    => (clone $invoices)->where('estado', 'pagada')->count(),
+            'tickets_total'       => $tickets->count(),
+            'tickets_abiertos'    => (clone $tickets)->whereNotIn('estado', ['cerrado', 'cancelado', 'resuelto'])->count(),
+            'tickets_cerrados'    => (clone $tickets)->whereIn('estado', ['cerrado', 'resuelto'])->count(),
+            'evidencias_total'    => $client->evidence()->count(),
+            'documentos_total'    => $client->contracts()->count(),
+        ];
     }
 
     private function estadoComercial(Client $client): string

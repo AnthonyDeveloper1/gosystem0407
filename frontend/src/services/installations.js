@@ -1,8 +1,8 @@
 import api from './api'
 
 export default {
-  list() {
-    return api.get('/clients')
+  list(params = {}) {
+    return api.get('/clients', { params })
   },
 
   summary() {
@@ -15,6 +15,27 @@ export default {
 
   iniciar(clientId) {
     return api.post(`/instalaciones/${clientId}/iniciar`)
+  },
+
+  programar(clientId, payload) {
+    return api.post(`/instalaciones/${clientId}/programar`, payload)
+  },
+
+  reprogramar(clientId, payload) {
+    return api.post(`/instalaciones/${clientId}/reprogramar`, {
+      fecha_programada_instalacion: payload.fecha,
+      hora_inicio: payload.hora_inicio,
+      hora_fin: payload.hora_fin,
+      motivo: payload.motivo,
+    })
+  },
+
+  rechazar(clientId, motivo) {
+    return api.post(`/instalaciones/${clientId}/rechazar`, { motivo })
+  },
+
+  cancelar(clientId, payload) {
+    return api.post(`/instalaciones/${clientId}/cancelar`, payload)
   },
 
   paso1(clientId, payload) {

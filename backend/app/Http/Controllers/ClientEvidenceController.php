@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Client;
 use App\Models\ClientEvidence;
 use App\Models\Prospect;
+use App\Services\ClientActivityLogService;
 use App\Services\ClientEvidenceImageService;
 use App\Services\InstallationService;
 use Illuminate\Http\JsonResponse;
@@ -18,7 +19,79 @@ class ClientEvidenceController extends Controller
     public function __construct(
         private readonly ClientEvidenceImageService $imageService,
         private readonly InstallationService $installations,
+        private readonly ClientActivityLogService $activityLog,
     ) {}
+
+    public function indexGlobal(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'search'    => ['nullable', 'string', 'max:120'],
+            'type'      => ['nullable', Rule::in(ClientEvidence::TYPES)],
+            'origin'    => ['nullable', Rule::in(ClientEvidence::ORIGINS)],
+            'date_from' => ['nullable', 'date'],
+            'date_to'   => ['nullable', 'date'],
+            'page'      => ['nullable', 'integer', 'min:1'],
+            'per_page'  => ['nullable', 'integer', 'min:6', 'max:100'],
+        ]);
+
+        $perPage = (int) ($validated['per_page'] ?? 24);
+
+        $query = ClientEvidence::query()
+            ->with([
+                'creator:id,name',
+                'client:id,dni,nombres,apellidos',
+            ])
+            ->orderByDesc('created_at');
+
+        if (! empty($validated['type'])) {
+            $query->where('type', $validated['type']);
+        }
+
+        if (! empty($validated['origin'])) {
+            $query->where('origin', $validated['origin']);
+        }
+
+        if (! empty($validated['date_from'])) {
+            $query->whereDate('created_at', '>=', $validated['date_from']);
+        }
+
+        if (! empty($validated['date_to'])) {
+            $query->whereDate('created_at', '<=', $validated['date_to']);
+        }
+
+        if (! empty($validated['search'])) {
+            $q = '%' . trim($validated['search']) . '%';
+            $query->where(function ($sub) use ($q) {
+                $sub->where('title', 'ilike', $q)
+                    ->orWhere('description', 'ilike', $q)
+                    ->orWhereHas('client', function ($c) use ($q) {
+                        $c->where('nombres', 'ilike', $q)
+                            ->orWhere('apellidos', 'ilike', $q)
+                            ->orWhere('dni', 'ilike', $q);
+                    });
+            });
+        }
+
+        $paginator = $query->paginate($perPage);
+
+        return response()->json([
+            'data' => collect($paginator->items())->map(function (ClientEvidence $e) {
+                $item = $this->formatEvidence($e);
+                $client = $e->client;
+                $item['client_codigo'] = $client ? 'CLI-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT) : null;
+                $item['client_nombre'] = $client?->nombre_completo;
+                $item['client_documento'] = $client?->dni;
+
+                return $item;
+            })->values()->all(),
+            'meta' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page'    => $paginator->lastPage(),
+                'per_page'     => $paginator->perPage(),
+                'total'        => $paginator->total(),
+            ],
+        ]);
+    }
 
     public function capabilities(): JsonResponse
     {
@@ -132,6 +205,15 @@ class ClientEvidenceController extends Controller
 
         $evidence->load('creator:id,name');
 
+        $this->activityLog->record(
+            $client,
+            'evidencia_subida',
+            $request->user(),
+            'ok',
+            $evidence->title,
+            ['evidence_id' => $evidence->id, 'type' => $evidence->type],
+        );
+
         return response()->json([
             'success' => true,
             'message' => 'Evidencia guardada correctamente.',
@@ -139,14 +221,23 @@ class ClientEvidenceController extends Controller
         ], 201);
     }
 
-    public function destroy(Client $client, ClientEvidence $evidence): JsonResponse
+    public function destroy(Request $request, Client $client, ClientEvidence $evidence): JsonResponse
     {
         if ($evidence->client_id !== $client->id) {
             return response()->json(['message' => 'Evidencia no encontrada.'], 404);
         }
 
+        $title = $evidence->title;
         $this->imageService->deleteFiles($evidence);
         $evidence->delete();
+
+        $this->activityLog->record(
+            $client,
+            'evidencia_eliminada',
+            $request->user(),
+            'ok',
+            $title,
+        );
 
         return response()->json([
             'success' => true,

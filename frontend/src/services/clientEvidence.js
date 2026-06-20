@@ -46,6 +46,10 @@ export default {
     return api.get(`/clients/${clientId}/evidence`)
   },
 
+  listGlobal(params = {}) {
+    return api.get('/client-evidence', { params })
+  },
+
   upload(clientId, formData) {
     return api.post(`/clients/${clientId}/evidence`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },

@@ -13,6 +13,7 @@ use App\Services\ClientDocumentLookupService;
 use App\Services\ClientPreAltaService;
 use App\Services\IpPoolService;
 use App\Services\ProspectService;
+use App\Support\InstallationBucket;
 use App\Support\InstallationPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -31,6 +32,8 @@ class ClientController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $bucket = InstallationBucket::normalize($request->query('bucket'));
+
         $query = Client::query()
             ->with([
                 'router:id,name',
@@ -38,18 +41,9 @@ class ClientController extends Controller
                 'installations' => fn ($q) => $q->latest('id')->limit(1),
                 'installations.tecnico:id,name',
                 'installations.finalizedBy:id,name',
-            ])
-            ->where(function ($q) {
-                $q->whereIn('estado', [
-                    'pendiente_instalacion',
-                    'programada',
-                    'en_proceso',
-                    'instalada',
-                    'activo',
-                ])->orWhereHas('installations', function ($install) {
-                    $install->whereNotIn('estado', ['completado']);
-                });
-            });
+            ]);
+
+        InstallationBucket::scopeIndexQuery($query, $bucket);
 
         if ($request->user()->isTecnico()) {
             $query->whereHas('installations', function ($install) use ($request) {
@@ -60,7 +54,13 @@ class ClientController extends Controller
         $clients = $query
             ->orderByDesc('created_at')
             ->get()
-            ->map(fn (Client $c) => $this->formatInstallationListItem($c));
+            ->filter(fn (Client $c) => InstallationBucket::matches(
+                $c,
+                $c->installations->first(),
+                $bucket,
+            ))
+            ->map(fn (Client $c) => $this->formatInstallationListItem($c))
+            ->values();
 
         return response()->json(['data' => $clients]);
     }

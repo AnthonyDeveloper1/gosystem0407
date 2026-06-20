@@ -36,6 +36,105 @@ class InstallationController extends Controller
         return response()->json(['data' => $data]);
     }
 
+    public function programar(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'factibilidad'                 => ['nullable', 'string', 'in:pendiente,factible,no_factible'],
+            'cobertura_verificada'         => ['nullable', 'boolean'],
+            'tecnico_id'                   => ['nullable', 'integer', 'exists:users,id'],
+            'fecha_programada_instalacion' => ['nullable', 'date'],
+            'hora_inicio'                  => ['nullable', 'string', 'max:8'],
+            'hora_fin'                     => ['nullable', 'string', 'max:8'],
+            'turno_instalacion'            => ['nullable', 'string'],
+            'notas'                        => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        try {
+            $data = $this->service->programar($client, $request->user(), $validated);
+        } catch (AccessDeniedHttpException $e) {
+            return response()->json(['message' => $e->getMessage()], 403);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Pre-instalación registrada.',
+            'data'    => $data,
+        ]);
+    }
+
+    public function reprogramar(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'fecha_programada_instalacion' => ['required', 'date'],
+            'hora_inicio'                  => ['nullable', 'string', 'max:8'],
+            'hora_fin'                     => ['nullable', 'string', 'max:8'],
+            'motivo'                       => ['nullable', 'string', 'max:500'],
+        ]);
+
+        try {
+            $data = $this->service->reprogramar($client, $request->user(), $validated);
+        } catch (AccessDeniedHttpException $e) {
+            return response()->json(['message' => $e->getMessage()], 403);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Instalación reprogramada.',
+            'data'    => $data,
+        ]);
+    }
+
+    public function rechazar(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'motivo' => ['required', 'string', 'max:1000'],
+        ]);
+
+        try {
+            $data = $this->service->rechazar($client, $request->user(), $validated['motivo']);
+        } catch (AccessDeniedHttpException $e) {
+            return response()->json(['message' => $e->getMessage()], 403);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Solicitud rechazada.',
+            'data'    => $data,
+        ]);
+    }
+
+    public function cancelarInstalacion(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'motivo'     => ['nullable', 'string', 'max:1000'],
+            'confirmado' => ['required', 'accepted'],
+        ]);
+
+        try {
+            $data = $this->service->cancelar(
+                $client,
+                $request->user(),
+                $validated['motivo'] ?? null,
+            );
+        } catch (AccessDeniedHttpException $e) {
+            return response()->json(['message' => $e->getMessage()], 403);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Solicitud cancelada.',
+            'data'    => $data,
+        ]);
+    }
+
     public function iniciar(Request $request, Client $client): JsonResponse
     {
         try {

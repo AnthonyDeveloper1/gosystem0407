@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Client;
 use App\Models\Installation;
 use App\Models\User;
+use App\Support\InstallationBucket;
 use App\Support\InstallationPresenter;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -503,6 +504,222 @@ class InstallationService
         }
 
         $this->cleanup->purgeClient($client->id);
+    }
+
+    public function programar(Client $client, User $user, array $data): array
+    {
+        if ($user->isTecnico()) {
+            throw new AccessDeniedHttpException('Solo oficina puede programar instalaciones.');
+        }
+
+        if (in_array($client->estado, ['activo', 'rechazada', 'cancelada', 'baja'], true)) {
+            throw new RuntimeException('Esta solicitud no puede programarse en su estado actual.');
+        }
+
+        $installation = $client->installations()->latest('id')->first();
+        if ($installation && in_array($installation->estado, ['finalizado', 'completado'], true)) {
+            throw new RuntimeException('Esta instalación ya está finalizada.');
+        }
+
+        return DB::transaction(function () use ($client, $user, $data, $installation) {
+            $installation = $installation ?? $this->resolveInstallation($client, $user);
+            $factibilidad = $data['factibilidad'] ?? 'pendiente';
+            $updates = $this->schedulingUpdates($data);
+
+            if (! empty($data['notas'])) {
+                $updates['observacion_instalacion'] = trim((string) $data['notas']);
+            }
+
+            if ($factibilidad === 'no_factible') {
+                $motivo = trim((string) ($data['notas'] ?? 'No factible'));
+                $updates['observacion_instalacion'] = $motivo;
+                $installation->update($updates);
+                $client->update(['estado' => 'rechazada']);
+
+                return $this->show($client->fresh([
+                    'router', 'pppoePlan', 'ipPoolAddress',
+                    'installations' => fn ($q) => $q->latest('id')->limit(1),
+                    'installations.tecnico:id,name',
+                    'installations.finalizedBy:id,name',
+                ]));
+            }
+
+            if ($factibilidad === 'factible') {
+                if (empty($data['fecha_programada_instalacion'])) {
+                    throw new RuntimeException('Indique la fecha programada para marcar como factible.');
+                }
+
+                $installation->update(array_merge($updates, ['estado' => 'pendiente']));
+                $client->update(['estado' => 'programada']);
+            } else {
+                $installation->update($updates);
+            }
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        });
+    }
+
+    public function reprogramar(Client $client, User $user, array $data): array
+    {
+        if ($user->isTecnico()) {
+            throw new AccessDeniedHttpException('Solo oficina puede reprogramar instalaciones.');
+        }
+
+        if (in_array($client->estado, ['activo', 'rechazada', 'cancelada', 'baja'], true)) {
+            throw new RuntimeException('Esta solicitud no puede reprogramarse.');
+        }
+
+        $installation = $this->getLatestInstallation($client);
+        if (! in_array($installation->estado, ['pendiente', 'en_camino'], true)) {
+            throw new RuntimeException('Solo se pueden reprogramar instalaciones pendientes o en camino.');
+        }
+
+        return DB::transaction(function () use ($client, $data, $installation) {
+            $updates = $this->schedulingUpdates($data);
+
+            if (! empty($data['motivo'])) {
+                $prev = trim((string) ($installation->observacion_instalacion ?? ''));
+                $motivo = trim((string) $data['motivo']);
+                $updates['observacion_instalacion'] = $prev !== ''
+                    ? $prev . "\nReprogramación: " . $motivo
+                    : 'Reprogramación: ' . $motivo;
+            }
+
+            $installation->update($updates);
+
+            if ($client->estado === 'pendiente_instalacion') {
+                $client->update(['estado' => 'programada']);
+            }
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        });
+    }
+
+    public function rechazar(Client $client, User $user, string $motivo): array
+    {
+        if ($user->isTecnico()) {
+            throw new AccessDeniedHttpException('Solo oficina puede rechazar solicitudes.');
+        }
+
+        if ($this->isCompletedInstallation($client)) {
+            throw new RuntimeException('No se puede rechazar una instalación ya completada.');
+        }
+
+        if (in_array($client->estado, ['rechazada', 'cancelada', 'baja'], true)) {
+            throw new RuntimeException('Esta solicitud ya está cerrada.');
+        }
+
+        return DB::transaction(function () use ($client, $motivo) {
+            $installation = $this->getLatestInstallation($client);
+            $prev = trim((string) ($installation->observacion_instalacion ?? ''));
+            $installation->update([
+                'observacion_instalacion' => $prev !== ''
+                    ? $prev . "\nRechazada: " . $motivo
+                    : 'Rechazada: ' . $motivo,
+            ]);
+
+            $this->liberarIpReservada($client);
+            $client->update(['estado' => 'rechazada']);
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        });
+    }
+
+    public function cancelar(Client $client, User $user, ?string $motivo = null): array
+    {
+        if ($user->isTecnico()) {
+            throw new AccessDeniedHttpException('Solo oficina puede cancelar solicitudes.');
+        }
+
+        if ($this->isCompletedInstallation($client)) {
+            throw new RuntimeException('No se puede cancelar una instalación ya completada.');
+        }
+
+        if (in_array($client->estado, ['rechazada', 'cancelada', 'baja'], true)) {
+            throw new RuntimeException('Esta solicitud ya está cerrada.');
+        }
+
+        return DB::transaction(function () use ($client, $motivo) {
+            $installation = $this->getLatestInstallation($client);
+            if ($motivo) {
+                $prev = trim((string) ($installation->observacion_instalacion ?? ''));
+                $installation->update([
+                    'observacion_instalacion' => $prev !== ''
+                        ? $prev . "\nCancelada: " . $motivo
+                        : 'Cancelada: ' . $motivo,
+                ]);
+            }
+
+            $this->liberarIpReservada($client);
+            $client->update(['estado' => 'cancelada']);
+
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ]));
+        });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function schedulingUpdates(array $data): array
+    {
+        $updates = [];
+
+        if (! empty($data['fecha_programada_instalacion'])) {
+            $updates['fecha_programada_instalacion'] = $data['fecha_programada_instalacion'];
+            $updates['fecha'] = $data['fecha_programada_instalacion'];
+        }
+
+        if (! empty($data['hora_inicio'])) {
+            $updates['hora_inicio'] = strlen((string) $data['hora_inicio']) === 5
+                ? $data['hora_inicio'] . ':00'
+                : $data['hora_inicio'];
+        }
+
+        if (! empty($data['hora_fin'])) {
+            $updates['hora_fin'] = strlen((string) $data['hora_fin']) === 5
+                ? $data['hora_fin'] . ':00'
+                : $data['hora_fin'];
+        }
+
+        if (array_key_exists('tecnico_id', $data) && $data['tecnico_id'] !== null && $data['tecnico_id'] !== '') {
+            $updates['tecnico_id'] = (int) $data['tecnico_id'];
+        }
+
+        if (! empty($data['turno_instalacion'])) {
+            $updates['turno_instalacion'] = $data['turno_instalacion'];
+        }
+
+        return $updates;
+    }
+
+    private function liberarIpReservada(Client $client): void
+    {
+        $client->loadMissing('ipPoolAddress');
+        $address = $client->ipPoolAddress;
+
+        if ($address && $address->estado === 'reservado') {
+            $this->ipPoolService->liberar($address);
+        }
     }
 
     private function isCompletedInstallation(Client $client): bool

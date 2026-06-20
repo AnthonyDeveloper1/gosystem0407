@@ -37,7 +37,37 @@ const routes = [
         path: 'instalaciones',
         name: 'InstalacionesList',
         component: () => import('@/views/instalaciones/InstalacionesList.vue'),
-        meta: { roles: ROLES.office },
+        meta: { roles: ROLES.office, installationBucket: 'solicitudes', title: 'Solicitudes de instalación' },
+      },
+      {
+        path: 'instalaciones/programadas',
+        name: 'InstalacionesProgramadas',
+        component: () => import('@/views/instalaciones/InstalacionesList.vue'),
+        meta: { roles: ROLES.office, installationBucket: 'programadas', title: 'Instalaciones programadas' },
+      },
+      {
+        path: 'instalaciones/asignadas',
+        name: 'InstalacionesAsignadas',
+        component: () => import('@/views/instalaciones/InstalacionesList.vue'),
+        meta: { roles: ROLES.office, installationBucket: 'asignadas', title: 'Instalaciones asignadas' },
+      },
+      {
+        path: 'instalaciones/en-proceso',
+        name: 'InstalacionesEnProceso',
+        component: () => import('@/views/instalaciones/InstalacionesList.vue'),
+        meta: { roles: ROLES.office, installationBucket: 'en-proceso', title: 'Instalaciones en proceso' },
+      },
+      {
+        path: 'instalaciones/finalizadas',
+        name: 'InstalacionesFinalizadas',
+        component: () => import('@/views/instalaciones/InstalacionesList.vue'),
+        meta: { roles: ROLES.office, installationBucket: 'finalizadas', title: 'Instalaciones finalizadas' },
+      },
+      {
+        path: 'instalaciones/canceladas',
+        name: 'InstalacionesCanceladas',
+        component: () => import('@/views/instalaciones/InstalacionesList.vue'),
+        meta: { roles: ROLES.office, installationBucket: 'canceladas', title: 'Instalaciones canceladas' },
       },
       {
         path: 'instalaciones/:id/atender',
@@ -74,6 +104,24 @@ const routes = [
         name: 'ClientesMapa',
         component: () => import('@/views/clientes/ClientesMapa.vue'),
         meta: { roles: ROLES.office },
+      },
+      {
+        path: 'clientes/servicios',
+        name: 'ClientesServicios',
+        component: () => import('@/views/clientes/ClientesServiciosList.vue'),
+        meta: { roles: ROLES.office, title: 'Servicios del cliente' },
+      },
+      {
+        path: 'clientes/evidencias',
+        name: 'ClientesEvidencias',
+        component: () => import('@/views/clientes/ClientesEvidenciasList.vue'),
+        meta: { roles: ROLES.office, title: 'Evidencias de clientes' },
+      },
+      {
+        path: 'clientes/contratos',
+        name: 'ClientesContratos',
+        component: () => import('@/views/clientes/ClientesContratosList.vue'),
+        meta: { roles: ROLES.office, title: 'Contratos' },
       },
       {
         path: 'atencion/tickets',

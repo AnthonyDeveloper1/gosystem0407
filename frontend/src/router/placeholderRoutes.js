@@ -6,14 +6,6 @@ const ROLES = {
 
 /** @type {{ path: string, title: string, description?: string, roles: string[] }[]} */
 const PLACEHOLDER_PAGES = [
-  { path: 'clientes/servicios', title: 'Servicios del cliente', roles: ROLES.office },
-  { path: 'clientes/evidencias', title: 'Evidencias de clientes', roles: ROLES.office },
-  { path: 'clientes/contratos', title: 'Contratos', roles: ROLES.office },
-  { path: 'instalaciones/programadas', title: 'Instalaciones programadas', roles: ROLES.office },
-  { path: 'instalaciones/asignadas', title: 'Instalaciones asignadas', roles: ROLES.office },
-  { path: 'instalaciones/en-proceso', title: 'Instalaciones en proceso', roles: ROLES.office },
-  { path: 'instalaciones/finalizadas', title: 'Instalaciones finalizadas', roles: ROLES.office },
-  { path: 'instalaciones/canceladas', title: 'Instalaciones canceladas', roles: ROLES.office },
   { path: 'network/ipv4', title: 'Redes IPv4', roles: ROLES.supervisor },
   { path: 'network/monitoreo', title: 'Monitoreo de red', roles: ROLES.supervisor },
   { path: 'network/trafico', title: 'Tráfico de red', roles: ROLES.supervisor },
