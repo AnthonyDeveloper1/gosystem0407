@@ -65,6 +65,7 @@ services:
       REDIS_HOST: redis
       REDIS_PASSWORD: null
       REDIS_PORT: 6379
+      REDIS_CLIENT: predis
       SANCTUM_STATEFUL_DOMAINS: ${SANCTUM_STATEFUL_DOMAINS:-localhost,127.0.0.1,gosystems.gofibra.pe}
       RENIEC_API_URL: ${RENIEC_API_URL:-}
       RENIEC_API_TOKEN: ${RENIEC_API_TOKEN:-}
@@ -121,6 +122,7 @@ services:
       REDIS_HOST: redis
       REDIS_PASSWORD: null
       REDIS_PORT: 6379
+      REDIS_CLIENT: predis
     volumes:
       - go_uploads:/var/www/html/storage/app/public
     depends_on:

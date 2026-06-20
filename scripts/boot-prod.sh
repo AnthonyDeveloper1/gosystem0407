@@ -30,6 +30,9 @@ fi
 echo "[boot] Levantando stack GO Systems..."
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --remove-orphans
 
+echo "[boot] Reiniciando nginx (evita 502 tras recrear backend)..."
+docker compose -f docker-compose.prod.yml --env-file .env.prod restart nginx tunnel-bridge
+
 echo "[boot] Esperando health..."
 for _ in $(seq 1 90); do
   curl -fsS http://127.0.0.1:5000/health >/dev/null 2>&1 && \
