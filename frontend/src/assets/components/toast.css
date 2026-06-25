@@ -1,0 +1,166 @@
+/**
+ * GO Systems — toast flotante (estilo MikroWISP: tonos suaves, texto blanco, icono circular)
+ */
+
+.go-toast.p-toast {
+  width: min(21rem, calc(100vw - 1.5rem));
+  opacity: 1;
+  z-index: 9999;
+}
+
+.go-toast .p-toast-message {
+  border: none;
+  border-radius: 5px;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+  backdrop-filter: none;
+  margin: 0 0 0.65rem;
+  overflow: hidden;
+}
+
+.go-toast .p-toast-message-content {
+  padding: 0.9rem 0.85rem 0.9rem 1rem;
+  gap: 0.85rem;
+  align-items: flex-start;
+}
+
+.go-toast .p-toast-message-text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  padding-right: 0.25rem;
+  color: #fff !important;
+}
+
+.go-toast .p-toast-summary {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #fff !important;
+}
+
+.go-toast .p-toast-detail {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  margin-top: 0.25rem;
+  color: #fff !important;
+  font-weight: 400;
+}
+
+.go-toast .p-toast-message-content,
+.go-toast .p-toast-message-text,
+.go-toast .p-toast-message-text .p-toast-summary,
+.go-toast .p-toast-message-text .p-toast-detail {
+  color: #fff !important;
+}
+
+.go-toast .p-toast-close-button {
+  width: 1.35rem;
+  height: 1.35rem;
+  color: rgba(255, 255, 255, 0.9);
+  opacity: 0.9;
+  margin-top: -0.1rem;
+  margin-right: -0.15rem;
+  border-radius: 3px;
+}
+
+.go-toast .p-toast-close-button:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.go-toast .p-toast-close-button svg {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+/* —— Colores suaves (sin gradientes fuertes) —— */
+
+.go-toast .p-toast-message-success {
+  background: #3d8f78;
+  color: #fff !important;
+}
+
+.go-toast .p-toast-message-error {
+  background: #c46464;
+  color: #fff !important;
+}
+
+.go-toast .p-toast-message-info {
+  background: #4a7fb8;
+  color: #fff !important;
+}
+
+.go-toast .p-toast-message-warn {
+  background: #c9923f;
+  color: #fff !important;
+}
+
+.go-toast .p-toast-message-success,
+.go-toast .p-toast-message-error,
+.go-toast .p-toast-message-info,
+.go-toast .p-toast-message-warn {
+  --p-toast-summary-font-weight: 700;
+  --p-toast-detail-font-weight: 400;
+}
+
+.go-toast .p-toast-message-success .p-toast-close-button,
+.go-toast .p-toast-message-error .p-toast-close-button,
+.go-toast .p-toast-message-info .p-toast-close-button,
+.go-toast .p-toast-message-warn .p-toast-close-button {
+  color: #fff;
+}
+
+/* —— Icono circular blanco (mano / alerta) —— */
+
+.go-toast .p-toast-message-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 2.35rem;
+  height: 2.35rem;
+  margin-top: 0.05rem;
+  border: 2px solid rgba(255, 255, 255, 0.88);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.go-toast .p-toast-message-icon svg {
+  display: none;
+}
+
+.go-toast .p-toast-message-success .p-toast-message-icon::before {
+  content: '';
+  display: block;
+  width: 1.15rem;
+  height: 1.15rem;
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M9 22H5c-1.1 0-2-.9-2-2v-7c0-1.1.9-2 2-2h4v11zm2-13V4c0-1.1.9-2 2-2h1c.55 0 1 .45 1 1v3h3.5c.83 0 1.5.67 1.5 1.5 0 .28-.08.55-.22.78l-4.28 7.12a2 2 0 0 1-1.72 1h-2.28V9z'/%3E%3C/svg%3E");
+}
+
+.go-toast .p-toast-message-error .p-toast-message-icon::before {
+  content: '';
+  display: block;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z'/%3E%3C/svg%3E");
+}
+
+.go-toast .p-toast-message-warn .p-toast-message-icon::before {
+  content: '';
+  display: block;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z'/%3E%3C/svg%3E");
+}
+
+.go-toast .p-toast-message-info .p-toast-message-icon::before {
+  content: '';
+  display: block;
+  width: 1.1rem;
+  height: 1.1rem;
+  background: center / contain no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z'/%3E%3C/svg%3E");
+}

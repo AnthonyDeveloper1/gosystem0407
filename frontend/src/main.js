@@ -6,9 +6,22 @@ import ToastService from 'primevue/toastservice'
 
 import App from './App.vue'
 import router from './router'
+
+/* GO Systems — design system (orden de cascada) */
+import './assets/tokens.css'
 import './assets/main.css'
-import './assets/mikrowisp-theme.css'
-import './assets/ventas-operative.css'
+import './assets/base.css'
+import './assets/legacy-shim.css'
+import './assets/components/headers.css'
+import './assets/components/shell.css'
+import './assets/modules/ventas.css'
+import './assets/modules/clients.css'
+import './assets/modules/tech.css'
+import './assets/modules/tech-scroll.css'
+import './assets/modules/settings.css'
+import './assets/modules/smartolt.css'
+import './assets/pages/auth.css'
+import './assets/components/toast.css'
 
 const app = createApp(App)
 

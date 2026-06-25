@@ -5,14 +5,15 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import ponNetworkMappingsApi from '@/services/ponNetworkMappings'
 import clientsApi from '@/services/clients'
 import ipPoolsApi from '@/services/ipPools'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 const isEdit = computed(() => Boolean(route.params.id))
 const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
-const msg = ref('')
 const routers = ref([])
 const pools = ref([])
 
@@ -63,7 +64,6 @@ async function loadItem() {
 async function save() {
   saving.value = true
   error.value = ''
-  msg.value = ''
   const payload = {
     ...form,
     client_vlan_id: form.client_vlan_id !== '' ? Number(form.client_vlan_id) : null,
@@ -74,10 +74,10 @@ async function save() {
   try {
     if (isEdit.value) {
       await ponNetworkMappingsApi.update(route.params.id, payload)
-      msg.value = 'Mapeo actualizado.'
+      goToast.success('Mapeo actualizado.')
     } else {
       await ponNetworkMappingsApi.create(payload)
-      msg.value = 'Mapeo creado.'
+      goToast.success('Mapeo creado.')
     }
     setTimeout(() => router.push('/network/mapeo-pon'), 500)
   } catch (e) {
@@ -85,7 +85,7 @@ async function save() {
     if (errors) {
       error.value = Object.values(errors).flat().join(' ')
     } else {
-      error.value = e.response?.data?.message ?? 'No se pudo guardar.'
+      goToast.apiError(e, 'No se pudo guardar.')
     }
   } finally {
     saving.value = false
@@ -106,7 +106,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Gestión de Red"
       :title="isEdit ? 'Editar mapeo PON' : 'Nuevo mapeo PON'"
@@ -116,8 +116,6 @@ onMounted(async () => {
         <button type="button" class="btn-secondary" @click="router.push('/network/mapeo-pon')">Volver</button>
       </template>
     </ModuleHeader>
-
-    <div v-if="msg" class="alert-success">{{ msg }}</div>
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div v-if="loading" class="card-compact text-center py-8 text-gray-400 text-sm">Cargando...</div>

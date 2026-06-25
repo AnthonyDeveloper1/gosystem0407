@@ -16,7 +16,9 @@ import { useSettingsStore } from '@/store/settings'
 import InitialEvidenceCard from '@/components/clientes/InitialEvidenceCard.vue'
 import InheritedProspectEvidencePanel from '@/components/clientes/InheritedProspectEvidencePanel.vue'
 import AbonadoFoundCard from '@/components/clientes/AbonadoFoundCard.vue'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -353,6 +355,19 @@ function applyProspectToForm(p) {
     if (plan?.tecnologia) form.tecnologia = plan.tecnologia
   }
 
+  if (p.fecha_tentativa_instalacion_iso) {
+    form.fecha_programada_instalacion = p.fecha_tentativa_instalacion_iso
+  } else if (p.fecha_tentativa_instalacion) {
+    const parts = String(p.fecha_tentativa_instalacion).split('/')
+    if (parts.length === 3) {
+      form.fecha_programada_instalacion = `${parts[2]}-${parts[1]}-${parts[0]}`
+    }
+  }
+
+  if (p.turno_tentativo_instalacion && ['manana', 'tarde'].includes(p.turno_tentativo_instalacion)) {
+    form.turno_instalacion = p.turno_tentativo_instalacion
+  }
+
   return { nombre, evidence: p.evidence ?? [] }
 }
 
@@ -468,6 +483,7 @@ function startAdditionalService() {
   const limite = abonadoLookup.value?.limite_servicios
   if (limite && !limite.puede_agregar_servicio) {
     stepError.value = limite.motivo ?? 'Este abonado ya alcanzó el máximo de servicios permitidos.'
+    goToast.error(stepError.value)
     return
   }
   registrationMode.value = 'additional_service'
@@ -589,7 +605,11 @@ function validateStep(step) {
 
 function nextStep() {
   const err = validateStep(currentStep.value)
-  if (err) { stepError.value = err; return }
+  if (err) {
+    stepError.value = err
+    goToast.error(err)
+    return
+  }
   if (currentStep.value < steps.length - 1) currentStep.value++
 }
 
@@ -651,7 +671,12 @@ async function uploadInitialEvidences(clientId) {
 
 async function savePreAlta() {
   const err = validateStep(2)
-  if (err) { stepError.value = err; currentStep.value = 2; return }
+  if (err) {
+    stepError.value = err
+    currentStep.value = 2
+    goToast.error(err)
+    return
+  }
 
   saving.value = true
   error.value = ''
@@ -684,16 +709,17 @@ async function savePreAlta() {
     savedClient.value = data.data
     whatsappNotice.value = data.whatsapp_notice ?? ''
     saved.value = true
+    goToast.success(data.message ?? 'Cliente registrado correctamente.')
 
     if (savedClient.value?.id && (facadePhoto.value || receiptPhoto.value)) {
       const warnings = await uploadInitialEvidences(savedClient.value.id)
       if (warnings.length) {
         evidenceWarning.value = warnings.join(' ')
+        goToast.warn(evidenceWarning.value)
       }
     }
   } catch (e) {
-    error.value = e.response?.data?.message
-      ?? (e.response?.data?.errors ? Object.values(e.response.data.errors).flat().join(' ') : 'Error al guardar pre-alta.')
+    goToast.apiError(e, 'Error al guardar pre-alta.')
   } finally {
     saving.value = false
   }
@@ -769,7 +795,7 @@ watch(
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content clients-module-go" data-module="clients">
     <ModuleHeader
       eyebrow="Clientes"
       title="Registrar cliente"
@@ -847,9 +873,7 @@ watch(
 
       <WizardStepper variant="bar" :steps="steps" :current="currentStep" @go="goStep" />
 
-      <div v-if="error" class="alert-error">{{ error }}</div>
-      <div v-if="stepError" class="alert-error">{{ stepError }}</div>
-      <div v-if="isAdditionalService" class="text-sm text-blue-800 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
+      <div v-if="isAdditionalService" class="clients-wizard-banner">
         Se agregará un nuevo servicio al abonado existente. Los datos personales se mantienen del registro previo.
       </div>
 
@@ -896,7 +920,7 @@ watch(
                 </div>
                 <p v-if="reniecError" class="text-[11px] text-amber-600 mt-0.5">{{ reniecError }}</p>
                 <p v-if="loadingAbonadoLookup" class="text-[11px] text-gray-500 mt-0.5">Buscando en el sistema...</p>
-                <p v-if="abonadoSystemMsg && !abonadoLookup?.found" class="text-[11px] text-blue-600 mt-0.5">{{ abonadoSystemMsg }}</p>
+                <p v-if="abonadoSystemMsg && !abonadoLookup?.found" class="clients-wizard-hint">{{ abonadoSystemMsg }}</p>
               </div>
             </div>
             <div class="wizard-compact-personal__row wizard-compact-personal__row--2">
@@ -1091,12 +1115,26 @@ watch(
             <div>
               <label class="block text-xs font-medium text-gray-600 mb-1">Fecha programada (opcional)</label>
               <input v-model="form.fecha_programada_instalacion" type="date" class="input !py-2 !text-sm" />
+              <p
+                v-if="isFromProspect && prospectPrefillData?.fecha_tentativa_instalacion"
+                class="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2.5 py-2 mt-2"
+              >
+                Fecha indicada por ventas: <strong>{{ prospectPrefillData.fecha_tentativa_instalacion }}</strong>.
+                Puede confirmarla o cambiarla antes de guardar.
+              </p>
             </div>
             <div>
               <label class="block text-xs font-medium text-gray-600 mb-1">Turno de atención</label>
               <select v-model="form.turno_instalacion" class="input !py-2 !text-sm">
                 <option v-for="opt in turnoOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
               </select>
+              <p
+                v-if="isFromProspect && prospectPrefillData?.turno_tentativo_label"
+                class="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2.5 py-2 mt-2"
+              >
+                Turno indicado por ventas: <strong>{{ prospectPrefillData.turno_tentativo_label }}</strong>.
+                Puede confirmarlo o cambiarlo antes de guardar.
+              </p>
             </div>
           </div>
           <div class="form-grid-2">
@@ -1268,7 +1306,7 @@ watch(
       </div>
 
       <!-- Navegación -->
-      <div class="flex items-center justify-between mt-4 pt-3 border-t border-gray-100">
+      <div class="clients-wizard-nav flex items-center justify-between mt-4 pt-3">
         <button v-if="currentStep > 0" type="button" class="btn-secondary" @click="prevStep">Anterior</button>
         <span v-else />
 

@@ -204,7 +204,7 @@ onBeforeUnmount(stopScanner)
 </script>
 
 <template>
-  <div class="page-content max-w-lg mx-auto pb-24">
+  <div class="page-content max-w-lg mx-auto pb-24" data-module="app">
     <nav class="text-[11px] text-gray-400 mb-2">
       <button type="button" class="hover:text-primary" @click="router.push('/tecnico/inicio')">Portal técnico</button>
       <span class="mx-1">/</span>

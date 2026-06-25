@@ -5,7 +5,9 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import pppoePlansApi from '@/services/pppoePlans'
 import settingsApi from '@/services/settings'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 
@@ -17,7 +19,6 @@ const profiles = ref([])
 const loading = ref(false)
 const loadingProfiles = ref(false)
 const saving = ref(false)
-const msg = ref('')
 const error = ref('')
 const profileError = ref('')
 
@@ -111,7 +112,6 @@ async function loadProfiles() {
 
 async function save() {
   saving.value = true
-  msg.value = ''
   error.value = ''
   try {
     const payload = {
@@ -130,17 +130,14 @@ async function save() {
 
     if (isEdit.value) {
       await pppoePlansApi.update(planId.value, payload)
-      msg.value = 'Plan actualizado correctamente.'
+      goToast.success('Plan actualizado correctamente.')
     } else {
       const { data } = await pppoePlansApi.create(payload)
-      msg.value = data.message ?? 'Plan registrado correctamente.'
+      goToast.success(data.message ?? 'Plan registrado correctamente.')
     }
     setTimeout(() => router.push('/configuracion/routers/catalogos/planes'), 900)
   } catch (e) {
-    const errs = e.response?.data?.errors
-    error.value = errs
-      ? Object.values(errs).flat().join(' ')
-      : (e.response?.data?.message ?? 'Error al guardar.')
+    goToast.apiError(e, 'Error al guardar.')
   } finally {
     saving.value = false
   }
@@ -153,7 +150,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content max-w-4xl">
+  <div class="page-content max-w-4xl" data-module="app">
     <ModuleHeader
       eyebrow="Catálogos · Planes"
       :title="`Panel · ${isEdit ? 'Editar plan' : 'Nuevo plan'}`"
@@ -269,7 +266,6 @@ onMounted(async () => {
         <textarea v-model="form.notas" rows="2" class="input resize-none min-h-0 py-2" placeholder="Opcional" />
       </div>
 
-      <p v-if="msg" class="text-sm text-green-600 font-medium">{{ msg }}</p>
       <p v-if="error" class="text-sm text-red-500">{{ error }}</p>
 
       <!-- Acciones -->

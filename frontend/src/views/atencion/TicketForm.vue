@@ -6,14 +6,15 @@ import LocationMapModal from '@/components/ui/LocationMapModal.vue'
 import ticketsApi from '@/services/tickets'
 import activeClientsApi from '@/services/activeClients'
 import { todayLimaDateString } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const success = ref('')
 const catalog = ref({ tipos: [], prioridades: [], canales: [] })
 
 const clientSearch = ref('')
@@ -234,7 +235,6 @@ function resolveContactoNombre() {
 
 async function submit() {
   error.value = ''
-  success.value = ''
 
   const validationError = validateForm()
   if (validationError) {
@@ -270,13 +270,13 @@ async function submit() {
     }
 
     const { data } = await ticketsApi.create(payload)
-    success.value = data.message ?? 'Ticket creado.'
+    goToast.success(data.message ?? 'Ticket creado.')
     router.push({
       name: 'AtencionTickets',
       query: { fecha: form.fecha_atencion || todayLimaDateString() },
     })
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo crear el ticket.'
+    goToast.apiError(e, 'No se pudo crear el ticket.')
   } finally {
     saving.value = false
   }
@@ -291,7 +291,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content ticket-form-page">
+  <div class="page-content ticket-form-page" data-module="app">
     <ModuleHeader
       eyebrow="Soporte"
       title="Nuevo ticket"
@@ -299,7 +299,6 @@ onMounted(async () => {
     />
 
     <div v-if="error" class="alert-error mb-5">{{ error }}</div>
-    <div v-if="success" class="alert-success mb-5">{{ success }}</div>
 
     <div class="ticket-form-card">
       <!-- Barra superior: búsqueda + acciones -->

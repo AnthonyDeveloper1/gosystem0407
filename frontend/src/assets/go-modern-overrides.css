@@ -1,0 +1,2 @@
+/** @deprecated Usar imports en main.js → components/shell.css */
+@import './components/shell.css';

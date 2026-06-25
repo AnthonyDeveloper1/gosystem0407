@@ -83,10 +83,10 @@ function canGoTo(index) {
 
 <style scoped>
 .wizard-stepper-bar {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  background: var(--go-surface);
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-lg);
+  box-shadow: var(--tech-shadow-panel);
   overflow: hidden;
 }
 
@@ -102,23 +102,23 @@ function canGoTo(index) {
   height: 4px;
 }
 
+.wizard-stepper-bar__step:not(:last-child) {
+  border-right: 1px solid var(--go-border);
+}
+
 .wizard-stepper-bar__step {
   flex: 1 1 0;
   min-width: 140px;
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 12px 14px;
   border: none;
   border-bottom: 3px solid transparent;
-  background: #f8fafc;
+  background: var(--go-surface-soft);
   text-align: left;
   cursor: default;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.wizard-stepper-bar__step:not(:last-child) {
-  border-right: 1px solid #e2e8f0;
 }
 
 .wizard-stepper-bar__step--clickable:not(:disabled) {
@@ -135,66 +135,66 @@ function canGoTo(index) {
 
 /* Pendiente */
 .wizard-stepper-bar__step--pending {
-  background: #f8fafc;
+  background: var(--go-surface-soft);
   border-bottom-color: transparent;
 }
 
 .wizard-stepper-bar__step--pending .wizard-stepper-bar__indicator {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  color: #64748b;
+  background: var(--go-surface);
+  border: 1px solid var(--go-border);
+  color: var(--go-text-muted);
 }
 
 .wizard-stepper-bar__step--pending .wizard-stepper-bar__title {
-  color: #475569;
+  color: var(--go-text);
   font-weight: 500;
 }
 
 .wizard-stepper-bar__step--pending .wizard-stepper-bar__subtitle {
-  color: #94a3b8;
+  color: var(--go-text-faint);
 }
 
 /* Activo */
 .wizard-stepper-bar__step--active {
-  background: #fff0f7;
-  border-bottom-color: #ff007f;
+  background: var(--go-primary-soft);
+  border-bottom-color: var(--go-primary);
 }
 
 .wizard-stepper-bar__step--active .wizard-stepper-bar__indicator {
-  background: #ff007f;
+  background: var(--go-primary);
   border: none;
   color: #ffffff;
-  box-shadow: 0 0 0 3px rgba(255, 0, 127, 0.15);
+  box-shadow: 0 0 0 3px var(--go-primary-glow);
 }
 
 .wizard-stepper-bar__step--active .wizard-stepper-bar__title {
-  color: #9d174d;
+  color: var(--go-primary-deep);
   font-weight: 700;
 }
 
 .wizard-stepper-bar__step--active .wizard-stepper-bar__subtitle {
-  color: #be185d;
+  color: var(--go-text-muted);
 }
 
 /* Completado */
 .wizard-stepper-bar__step--completed {
-  background: #f0fdf4;
-  border-bottom-color: #86efac;
+  background: color-mix(in srgb, var(--go-success) 8%, var(--go-surface));
+  border-bottom-color: var(--go-success);
 }
 
 .wizard-stepper-bar__step--completed .wizard-stepper-bar__indicator {
-  background: #16a34a;
+  background: var(--go-success);
   border: none;
   color: #ffffff;
 }
 
 .wizard-stepper-bar__step--completed .wizard-stepper-bar__title {
-  color: #15803d;
+  color: color-mix(in srgb, var(--go-success) 85%, var(--go-text));
   font-weight: 600;
 }
 
 .wizard-stepper-bar__step--completed .wizard-stepper-bar__subtitle {
-  color: #16a34a;
+  color: var(--go-text-muted);
 }
 
 .wizard-stepper-bar__indicator {

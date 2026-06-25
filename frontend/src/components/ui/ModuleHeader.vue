@@ -3,11 +3,23 @@ defineProps({
   eyebrow: { type: String, default: '' },
   title: { type: String, required: true },
   subtitle: { type: String, default: '' },
+  variant: {
+    type: String,
+    default: 'default',
+    validator: (v) => ['default', 'brand', 'noc'].includes(v),
+  },
 })
 </script>
 
 <template>
-  <header class="module-header isp-window__header">
+  <header
+    class="module-header isp-window__header"
+    :class="{
+      'module-header--default': variant === 'default',
+      'module-header--brand': variant === 'brand',
+      'module-header--noc': variant === 'noc',
+    }"
+  >
     <div class="module-header__text min-w-0 isp-window__header-main">
       <p v-if="eyebrow" class="module-header__eyebrow">{{ eyebrow }}</p>
       <h1 class="module-header__title isp-window__title">{{ title }}</h1>

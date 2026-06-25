@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
+import { useAtencionCountersStore } from '@/store/atencionCounters'
 import { useBrandingStore } from '@/store/branding'
 import { getMenuForUser, ROLE_LABELS } from '@/lib/menu'
 import installationsApi from '@/services/installations'
@@ -12,10 +13,35 @@ defineEmits(['close'])
 
 const route = useRoute()
 const auth = useAuthStore()
+const atencionCounters = useAtencionCountersStore()
 const brandingStore = useBrandingStore()
-const pendingCount = ref(0)
+const pendingInstallCount = ref(0)
 
-const menuSections = computed(() => getMenuForUser(auth))
+const canSeeOfficeAlerts = computed(() =>
+  auth.isAuthenticated && auth.hasRole(['admin', 'supervisor', 'atencion_cliente']),
+)
+
+atencionCounters.setCanPoll(() =>
+  auth.isAuthenticated && auth.hasRole(['admin', 'supervisor', 'atencion_cliente']),
+)
+
+const menuSections = computed(() => {
+  const sections = getMenuForUser(auth)
+  if (!canSeeOfficeAlerts.value) return sections
+
+  const prospectBadge = formatBadge(atencionCounters.prospectosPendientes)
+
+  return sections.map((section) => {
+    if (section.id !== 'ventas' || !section.children?.length) return section
+
+    const children = section.children.map((child) => {
+      if (child.id !== 'prospectos_pendientes' || !prospectBadge) return child
+      return { ...child, badge: prospectBadge }
+    })
+
+    return { ...section, children }
+  })
+})
 
 const userRoleLabel = computed(
   () => ROLE_LABELS[auth.userRole] ?? auth.userRole ?? 'Usuario',
@@ -28,22 +54,48 @@ const sidebarUserStyle = computed(() => {
   return { backgroundImage: `url(${sidebarCoverUrl.value})` }
 })
 
-async function loadPendingCount() {
-  if (!auth.hasRole(['admin', 'supervisor', 'atencion_cliente'])) return
+function formatBadge(count) {
+  if (!count || count <= 0) return null
+  return count > 99 ? '99+' : String(count)
+}
+
+async function loadPendingInstallCount() {
+  if (!canSeeOfficeAlerts.value) return
   try {
     const { data } = await installationsApi.summary()
-    pendingCount.value = data.data?.pendientes_count ?? 0
+    pendingInstallCount.value = data.data?.pendientes_count ?? 0
   } catch {
-    pendingCount.value = 0
+    pendingInstallCount.value = 0
   }
 }
 
-onMounted(loadPendingCount)
+onMounted(() => {
+  loadPendingInstallCount()
+})
+
+watch(
+  canSeeOfficeAlerts,
+  (enabled) => {
+    if (enabled) {
+      atencionCounters.startPolling()
+    } else {
+      atencionCounters.stopPolling()
+    }
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => {
+  atencionCounters.stopPolling()
+})
 
 watch(
   () => route.path,
   (path) => {
-    if (path.startsWith('/instalaciones')) loadPendingCount()
+    if (path.startsWith('/instalaciones')) loadPendingInstallCount()
+    if (canSeeOfficeAlerts.value && (path.startsWith('/ventas') || path === '/dashboard')) {
+      atencionCounters.refresh()
+    }
   },
 )
 
@@ -52,18 +104,35 @@ function isActive(path) {
   return route.path === path || (path !== '/' && route.path.startsWith(path + '/'))
 }
 
+function isMenuItemActive(item) {
+  if (item.to && isActive(item.to)) return true
+  if (!item.children?.length) return false
+  return item.children.some((child) => isMenuItemActive(child))
+}
+
 function isSectionActive(section) {
   if (section.to && isActive(section.to)) return true
-  if (section.children?.some((c) => isActive(c.to))) return true
+  if (section.children?.some((child) => isMenuItemActive(child))) return true
   if (section.id === 'instalaciones' && route.path.startsWith('/instalaciones')) return true
-  if (section.id === 'configuracion' && route.path.startsWith('/configuracion')) return true
-  if (section.id === 'ajustes' && route.path.startsWith('/ajustes')) return true
+  if (section.id === 'gestion_red' && route.path.startsWith('/network')) return true
+  if (section.id === 'general') {
+    return (
+      route.path === '/ajustes'
+      || route.path.startsWith('/configuracion')
+      || route.path.startsWith('/ajustes/')
+      || route.path.startsWith('/admin/usuarios')
+      || route.path.startsWith('/mikrotik')
+    )
+  }
   return false
 }
 
 function sectionBadge(section) {
-  if (section.id === 'instalaciones' && pendingCount.value > 0) {
-    return pendingCount.value > 99 ? '99+' : pendingCount.value
+  if (section.id === 'instalaciones' && pendingInstallCount.value > 0) {
+    return formatBadge(pendingInstallCount.value)
+  }
+  if (section.id === 'ventas' && atencionCounters.prospectosPendientes > 0) {
+    return formatBadge(atencionCounters.prospectosPendientes)
   }
   return null
 }
@@ -162,8 +231,9 @@ function sectionBadge(section) {
   width: 2rem;
   height: 2rem;
   border-radius: 0.5rem;
-  background: rgba(236, 72, 153, 0.15);
-  color: var(--isp-accent);
+  background: linear-gradient(145deg, rgba(22, 119, 255, 0.2) 0%, rgba(255, 43, 133, 0.15) 100%);
+  color: var(--go-primary);
+  border: 1px solid rgba(22, 119, 255, 0.25);
   flex-shrink: 0;
 }
 
@@ -230,7 +300,7 @@ function sectionBadge(section) {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  box-shadow: 0 0 0 2px rgba(236, 72, 153, 0.25);
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.35);
 }
 
 .isp-sidebar__user-meta {

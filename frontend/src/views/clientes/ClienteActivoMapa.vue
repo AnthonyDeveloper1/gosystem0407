@@ -9,7 +9,9 @@ import 'leaflet/dist/leaflet.css'
 import activeClientsApi from '@/services/activeClients'
 import WhatsappPhoneLink from '@/components/ui/WhatsappPhoneLink.vue'
 import { openWhatsapp } from '@/utils/whatsapp'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 delete L.Icon.Default.prototype._getIconUrl
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: markerIcon2x,
@@ -28,7 +30,6 @@ const client = ref(null)
 const loading = ref(true)
 const saving = ref(false)
 const error = ref('')
-const successMsg = ref('')
 const latitud = ref('')
 const longitud = ref('')
 const noCoords = ref(false)
@@ -181,19 +182,18 @@ async function saveCoords() {
 
   saving.value = true
   error.value = ''
-  successMsg.value = ''
   try {
     const { data } = await activeClientsApi.updateCoordenadas(clientId.value, {
       latitud: lat,
       longitud: lng,
     })
     client.value = data.data
-    successMsg.value = data.message ?? 'Coordenadas guardadas.'
+    goToast.success(data.message ?? 'Coordenadas guardadas.')
     noCoords.value = false
     if (marker) marker.setLatLng([lat, lng])
     map?.setView([lat, lng], map.getZoom())
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudieron guardar las coordenadas.'
+    goToast.apiError(e, 'No se pudieron guardar las coordenadas.')
   } finally {
     saving.value = false
   }
@@ -211,7 +211,7 @@ async function shareCoords() {
     : window.location.href
   try {
     await navigator.clipboard.writeText(text)
-    successMsg.value = 'Enlace/coordenadas copiados al portapapeles.'
+    goToast.success('Enlace/coordenadas copiados al portapapeles.')
   } catch {
     error.value = 'No se pudo copiar al portapapeles.'
   }
@@ -225,7 +225,7 @@ async function copyIp() {
   }
   try {
     await navigator.clipboard.writeText(ip)
-    successMsg.value = `IP ${ip} copiada.`
+    goToast.success(`IP ${ip} copiada.`)
   } catch {
     error.value = 'No se pudo copiar la IP.'
   }
@@ -267,7 +267,6 @@ onBeforeUnmount(() => {
     </header>
 
     <div v-if="error" class="alert-error mb-2">{{ error }}</div>
-    <div v-if="successMsg" class="alert-success mb-2">{{ successMsg }}</div>
 
     <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando mapa del cliente...</div>
 

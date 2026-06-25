@@ -20,11 +20,11 @@ export function validateImageFile(file) {
   if (file.size > MAX_BYTES) {
     return 'La imagen es demasiado pesada. Máximo permitido 8 MB.'
   }
-  if (!file.type.startsWith('image/')) {
+  if (file.type && !file.type.startsWith('image/')) {
     return 'Solo se permiten archivos de imagen.'
   }
   const ext = file.name.split('.').pop()?.toLowerCase()
-  if (ext && !['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
+  if (ext && !['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext)) {
     return 'Formato no permitido. Use JPG, PNG o WebP.'
   }
   return null

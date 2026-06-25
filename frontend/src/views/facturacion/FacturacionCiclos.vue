@@ -4,6 +4,7 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import CycleSummaryBoxes from '@/components/facturacion/CycleSummaryBoxes.vue'
 import billingApi from '@/services/billing'
 import { useAuthStore } from '@/store/auth'
+import { useGoToast } from '@/composables/useGoToast'
 import {
   computeCyclePreview,
   defaultCycleForm,
@@ -20,8 +21,6 @@ const creating = ref(false)
 const simulating = ref(false)
 const processing = ref(false)
 const error = ref('')
-const configSuccess = ref('')
-const processSuccess = ref('')
 const ciclos = ref([])
 const editForms = reactive({})
 const createModalOpen = ref(false)
@@ -295,17 +294,16 @@ async function savePoliticaComercial() {
   if (!auth.isAdmin) return
   savingConfig.value = true
   error.value = ''
-  configSuccess.value = ''
   try {
     const { data } = await billingApi.saveConfig(buildPoliticaSavePayload())
     if (!data?.success || !data?.data) {
-      error.value = data?.message ?? 'El servidor no confirmó el guardado.'
+      goToast.error(data?.message ?? 'El servidor no confirmó el guardado.')
       return
     }
     syncConfigFromData(data.data)
-    configSuccess.value = data.message ?? 'Política comercial guardada.'
+    goToast.success(data.message ?? 'Política comercial guardada.')
   } catch (e) {
-    error.value = extractApiError(e, 'No se pudo guardar la política comercial.')
+    goToast.apiError(e, 'No se pudo guardar la política comercial.')
   } finally {
     savingConfig.value = false
   }
@@ -315,17 +313,16 @@ async function saveConfig() {
   if (!auth.isAdmin) return
   savingConfig.value = true
   error.value = ''
-  configSuccess.value = ''
   try {
     const { data } = await billingApi.saveConfig(buildConfigSavePayload())
     if (!data?.success || !data?.data) {
-      error.value = data?.message ?? 'El servidor no confirmó el guardado.'
+      goToast.error(data?.message ?? 'El servidor no confirmó el guardado.')
       return
     }
     syncConfigFromData(data.data)
-    configSuccess.value = data.message ?? 'Configuración general guardada.'
+    goToast.success(data.message ?? 'Configuración general guardada.')
   } catch (e) {
-    error.value = extractApiError(e, 'No se pudo guardar la configuración general.')
+    goToast.apiError(e, 'No se pudo guardar la configuración general.')
   } finally {
     savingConfig.value = false
   }
@@ -335,22 +332,21 @@ async function runProcess() {
   if (!auth.isAdmin) return
   processing.value = true
   error.value = ''
-  processSuccess.value = ''
   try {
     const { data } = await billingApi.procesarAhora({ ciclo: processChoice.value })
     if (!data?.success) {
-      error.value = data?.message ?? 'No se pudo procesar la facturación.'
+      goToast.error(data?.message ?? 'No se pudo procesar la facturación.')
       return
     }
     const r = data.data ?? {}
     if (!r.ejecutado) {
-      error.value = r.motivo ?? 'No se ejecutó ningún ciclo.'
+      goToast.warn(r.motivo ?? 'No se ejecutó ningún ciclo.')
       return
     }
     processModalOpen.value = false
-    processSuccess.value = `${data.message ?? 'Proceso ejecutado.'} Creadas: ${r.creadas ?? 0}. Omitidas: ${r.omitidas ?? 0}.`
+    goToast.success(`${data.message ?? 'Proceso ejecutado.'} Creadas: ${r.creadas ?? 0}. Omitidas: ${r.omitidas ?? 0}.`)
   } catch (e) {
-    error.value = extractApiError(e, 'No se pudo procesar la facturación.')
+    goToast.apiError(e, 'No se pudo procesar la facturación.')
   } finally {
     processing.value = false
   }
@@ -363,7 +359,7 @@ async function persistCycle(cycle, payload, { showGuide = true } = {}) {
   try {
     const { data } = await billingApi.updateCiclo(cycle.id, payload)
     if (!data?.success || !data?.data) {
-      error.value = data?.message ?? 'El servidor no confirmó el guardado.'
+      goToast.error(data?.message ?? 'El servidor no confirmó el guardado.')
       return false
     }
     applyCycleUpdate(data.data)
@@ -371,11 +367,11 @@ async function persistCycle(cycle, payload, { showGuide = true } = {}) {
     if (showGuide) {
       openGuideFromSaved(data.data)
     } else {
-      configSuccess.value = `Ciclo «${data.data.nombre}» actualizado (${data.data.estado === 'activo' ? 'Activo' : 'Inactivo'}).`
+      goToast.success(`Ciclo «${data.data.nombre}» actualizado (${data.data.estado === 'activo' ? 'Activo' : 'Inactivo'}).`)
     }
     return true
   } catch (e) {
-    error.value = extractSaveError(e)
+    goToast.error(extractSaveError(e))
     return false
   } finally {
     savingId.value = null
@@ -388,7 +384,7 @@ function requestSaveCycle(cycle) {
   if (cycleIsInactive(cycle)) return
   const form = editForms[cycle.id]
   if (!form) {
-    error.value = 'No hay datos del ciclo para guardar.'
+    goToast.error('No hay datos del ciclo para guardar.')
     return
   }
   const wasActive = cycle.estado === 'activo'
@@ -447,16 +443,16 @@ async function deleteCycle(cycle) {
   try {
     const { data } = await billingApi.deleteCiclo(cycle.id)
     if (!data?.success) {
-      error.value = data?.message ?? 'No se pudo eliminar.'
+      goToast.error(data?.message ?? 'No se pudo eliminar.')
       return
     }
     ciclos.value = ciclos.value.filter((c) => c.id !== cycle.id)
     delete editForms[cycle.id]
     deleteModal.value = null
-    configSuccess.value = 'Ciclo eliminado.'
+    goToast.success('Ciclo eliminado.')
     sinCiclosActivos.value = ciclosActivosCount.value === 0
   } catch (e) {
-    error.value = extractApiError(e, 'No se pudo eliminar el ciclo.')
+    goToast.apiError(e, 'No se pudo eliminar el ciclo.')
   } finally {
     togglingId.value = null
   }
@@ -464,7 +460,7 @@ async function deleteCycle(cycle) {
 
 function requestDelete(cycle) {
   if (!cycle.puede_eliminarse) {
-    error.value = 'No se puede eliminar este ciclo porque tiene clientes o facturas asociadas. Puedes inactivarlo.'
+    goToast.warn('No se puede eliminar este ciclo porque tiene clientes o facturas asociadas. Puedes inactivarlo.')
     return
   }
   deleteModal.value = cycle
@@ -477,15 +473,15 @@ async function createCycle() {
   try {
     const { data } = await billingApi.createCiclo(buildCyclePayload(createForm))
     if (!data?.success || !data?.data) {
-      error.value = data?.message ?? 'No se pudo crear el ciclo.'
+      goToast.error(data?.message ?? 'No se pudo crear el ciclo.')
       return
     }
     applyCycleUpdate(data.data)
     createModalOpen.value = false
-    configSuccess.value = `Ciclo "${data.data.nombre}" creado correctamente.`
+    goToast.success(`Ciclo "${data.data.nombre}" creado correctamente.`)
     openGuideFromSaved(data.data)
   } catch (e) {
-    error.value = extractSaveError(e)
+    goToast.error(extractSaveError(e))
   } finally {
     creating.value = false
   }
@@ -502,7 +498,7 @@ async function simulate() {
     })
     simResult.value = data.data
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo simular.'
+    goToast.apiError(e, 'No se pudo simular.')
   } finally {
     simulating.value = false
   }
@@ -512,7 +508,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Ajustes"
       title="Facturación maestro"
@@ -527,8 +523,6 @@ onMounted(load)
     </ModuleHeader>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="configSuccess" class="alert-success">{{ configSuccess }}</div>
-    <div v-if="processSuccess" class="alert-success">{{ processSuccess }}</div>
     <div v-if="!loading && sinCiclosActivos" class="alert-error !bg-amber-50 !border-amber-200 !text-amber-900">
       No hay ciclos activos. La facturación automática no podrá generar facturas hasta que actives al menos un ciclo.
     </div>

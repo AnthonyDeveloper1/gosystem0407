@@ -73,6 +73,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('prospectos/{prospect}/evidence', [SalesProspectController::class, 'storeEvidence']);
     });
 
+    Route::middleware('role:admin,supervisor')->prefix('ventas')->group(function () {
+        Route::post('prospectos/eliminar-seleccionados', [SalesProspectController::class, 'destroyBulk']);
+        Route::delete('prospectos/{prospect}', [SalesProspectController::class, 'destroy']);
+    });
+
     Route::middleware('role:vendedora')->group(function () {
         Route::get('sales/risk-clients', [SalesRiskClientController::class, 'index']);
     });

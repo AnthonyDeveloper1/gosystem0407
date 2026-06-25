@@ -250,6 +250,17 @@ class ClientController extends Controller
         $prospectId = $validated['prospect_id'] ?? null;
         unset($validated['prospect_id']);
 
+        if ($prospectId) {
+            $prospect = Prospect::query()->find($prospectId);
+            if ($prospect?->fecha_tentativa_instalacion && empty($validated['fecha_programada_instalacion'])) {
+                $validated['fecha_programada_instalacion'] = $prospect->fecha_tentativa_instalacion->toDateString();
+            }
+            $turno = $validated['turno_instalacion'] ?? 'coordinar';
+            if (in_array($turno, ['', 'coordinar'], true) && $prospect?->turno_tentativo_instalacion) {
+                $validated['turno_instalacion'] = $prospect->turno_tentativo_instalacion;
+            }
+        }
+
         try {
             $client = DB::transaction(function () use ($validated, $request, $prospectId) {
                 $client = $this->preAltaService->register($validated, $request->user());
@@ -282,6 +293,11 @@ class ClientController extends Controller
     private function formatInstallationListItem(Client $client): array
     {
         $installation = $client->installations->first();
+        $prospect = Prospect::query()
+            ->where('client_id', $client->id)
+            ->whereNotNull('fecha_tentativa_instalacion')
+            ->latest('id')
+            ->first();
 
         return [
             'id'                  => $client->id,
@@ -305,6 +321,10 @@ class ClientController extends Controller
                 'nombre' => $client->pppoePlan->nombre,
             ] : null,
             'installation'        => InstallationPresenter::embed($installation),
+            'fecha_tentativa_ventas'     => $prospect?->fecha_tentativa_instalacion?->format('d/m/Y'),
+            'fecha_tentativa_ventas_iso' => $prospect?->fecha_tentativa_instalacion?->toDateString(),
+            'turno_tentativa_ventas'     => $prospect?->turno_tentativo_instalacion,
+            'turno_tentativa_ventas_label' => Installation::turnoLabel($prospect?->turno_tentativo_instalacion),
             'created_at'          => $client->created_at?->toIso8601String(),
         ];
     }

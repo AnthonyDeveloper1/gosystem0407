@@ -50,7 +50,7 @@ onMounted(() => load(1))
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content clients-module-go" data-module="clients">
     <ModuleHeader title="Contratos" subtitle="Contratos y documentos de todos los clientes." />
 
     <div class="flex flex-wrap gap-2 mb-4">

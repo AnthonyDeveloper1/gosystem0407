@@ -2,7 +2,9 @@
 import { ref, reactive, onMounted } from 'vue'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import activeClientsApi from '@/services/activeClients'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const props = defineProps({
   client: { type: Object, required: true },
 })
@@ -10,7 +12,6 @@ const props = defineProps({
 const emit = defineEmits(['updated'])
 
 const saving = ref(false)
-const successMsg = ref('')
 const errorMsg = ref('')
 
 const form = reactive({
@@ -31,14 +32,13 @@ function syncForm() {
 
 async function save() {
   saving.value = true
-  successMsg.value = ''
   errorMsg.value = ''
   try {
     const { data } = await activeClientsApi.updateNotificaciones(props.client.id, { ...form })
-    successMsg.value = data.message ?? 'Preferencias guardadas.'
+    goToast.success(data.message ?? 'Preferencias guardadas.')
     emit('updated', data.data)
   } catch (e) {
-    errorMsg.value = e.response?.data?.message ?? 'No se pudieron guardar las preferencias.'
+    goToast.apiError(e, 'No se pudieron guardar las preferencias.')
   } finally {
     saving.value = false
   }
@@ -56,7 +56,6 @@ onMounted(syncForm)
       </div>
     </header>
 
-    <p v-if="successMsg" class="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2 mb-3">{{ successMsg }}</p>
     <p v-if="errorMsg" class="alert-error mb-3">{{ errorMsg }}</p>
 
     <div class="grid md:grid-cols-2 gap-4 max-w-3xl">

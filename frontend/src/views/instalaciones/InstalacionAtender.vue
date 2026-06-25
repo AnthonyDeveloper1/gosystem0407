@@ -10,7 +10,9 @@ import installationsApi from '@/services/installations'
 import clientsApi from '@/services/clients'
 import InstallationSmartoltSection from '@/components/instalaciones/InstallationSmartoltSection.vue'
 import { useAuthStore } from '@/store/auth'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
@@ -236,7 +238,7 @@ async function saveCurrentStep() {
     applyData(res.data.data)
     return true
   } catch (e) {
-    stepError.value = e.response?.data?.message ?? 'No se pudo guardar el paso.'
+    goToast.apiError(e, 'No se pudo guardar el paso.')
     return false
   } finally {
     saving.value = false
@@ -246,7 +248,7 @@ async function saveCurrentStep() {
 async function nextStep() {
   const err = validateStep(currentStep.value)
   if (err) {
-    stepError.value = err
+    goToast.error(err)
     return
   }
   const ok = await saveCurrentStep()
@@ -268,7 +270,7 @@ async function goStep(i) {
   }
   const err = validateStep(currentStep.value)
   if (err) {
-    stepError.value = err
+    goToast.error(err)
     return
   }
   const ok = await saveCurrentStep()
@@ -285,6 +287,7 @@ function requestCompletar() {
   const err = validateStep(3)
   if (err) {
     stepError.value = err
+    goToast.error(err)
     return
   }
   if (tecnicoMode.value) {
@@ -307,13 +310,15 @@ async function confirmCompletar() {
       })
       applyData(res.data)
       completed.value = true
+      goToast.success(res.message ?? 'Instalación finalizada correctamente.')
       return
     }
     const { data: res } = await installationsApi.completar(clientId.value)
     applyData(res.data)
     completed.value = true
+    goToast.success(res.message ?? 'Instalación completada y servicio creado en MikroTik.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? (tecnicoMode.value
+    goToast.apiError(e, tecnicoMode.value
       ? 'Error al finalizar la instalación.'
       : 'Error al completar la instalación.')
     await load()
@@ -329,7 +334,7 @@ async function markEnCamino() {
     const { data: res } = await installationsApi.enCamino(clientId.value)
     applyData(res.data)
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo marcar en camino.'
+    goToast.apiError(e, 'No se pudo marcar en camino.')
   } finally {
     saving.value = false
   }
@@ -337,7 +342,7 @@ async function markEnCamino() {
 
 async function confirmObserve() {
   if (!observeMotivo.value.trim()) {
-    error.value = 'Ingrese el motivo de observación.'
+    goToast.error('Ingrese el motivo de observación.')
     return
   }
   saving.value = true
@@ -348,7 +353,7 @@ async function confirmObserve() {
     showObserveModal.value = false
     observeMotivo.value = ''
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo marcar como observada.'
+    goToast.apiError(e, 'No se pudo marcar como observada.')
   } finally {
     saving.value = false
   }
@@ -358,7 +363,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <nav class="text-[11px] text-gray-400 mb-2">
       <button type="button" class="hover:text-primary" @click="router.push(tecnicoMode ? '/tecnico/inicio' : '/dashboard')">
         {{ tecnicoMode ? 'Portal técnico' : 'Inicio' }}
@@ -403,8 +408,6 @@ onMounted(load)
     </ModuleHeader>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="stepError" class="alert-error">{{ stepError }}</div>
-
     <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando instalación...</div>
 
     <template v-else-if="data">

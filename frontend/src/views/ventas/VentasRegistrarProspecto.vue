@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch, shallowRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import SectionCard from '@/components/ui/SectionCard.vue'
@@ -13,7 +13,11 @@ import clientsApi from '@/services/clients'
 import clientEvidenceApi from '@/services/clientEvidence'
 import settingsApi from '@/services/settings'
 import { useSettingsStore } from '@/store/settings'
+import { isValidPeruWhatsapp, stripPhoneDigits } from '@/utils/whatsapp'
+import { todayLimaDateString } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const settingsStore = useSettingsStore()
 
 const saving = ref(false)
@@ -25,6 +29,8 @@ const fieldErrors = reactive({
   longitud: '',
   fachada: '',
   recibo: '',
+  celular_adicional_1: '',
+  celular_adicional_2: '',
 })
 const evidenceWarning = ref('')
 const whatsappNotice = ref('')
@@ -33,8 +39,8 @@ const gpsError = ref('')
 const mapOpen = ref(false)
 const catalog = reactive({ plans: [], zones: [] })
 
-const facadePhoto = ref(null)
-const receiptPhoto = ref(null)
+const facadePhoto = shallowRef(null)
+const receiptPhoto = shallowRef(null)
 const loadingReniec = ref(false)
 const loadingAbonadoLookup = ref(false)
 const reniecError = ref('')
@@ -61,13 +67,25 @@ const form = reactive({
   nombres: '',
   apellidos: '',
   celular: '',
+  celular_adicional_1: '',
+  celular_adicional_2: '',
   direccion: '',
   referencia: '',
   zona: '',
+  fecha_tentativa_instalacion: '',
+  turno_tentativo_instalacion: '',
   latitud: '',
   longitud: '',
   pppoe_plan_id: '',
 })
+
+const minFechaTentativa = computed(() => todayLimaDateString())
+
+const turnoVentasOptions = [
+  { value: '', label: '— Seleccione —' },
+  { value: 'manana', label: 'Mañana' },
+  { value: 'tarde', label: 'Tarde' },
+]
 
 function locateGps() {
   gpsError.value = ''
@@ -107,6 +125,47 @@ function clearFieldErrors() {
   fieldErrors.longitud = ''
   fieldErrors.fachada = ''
   fieldErrors.recibo = ''
+  fieldErrors.celular_adicional_1 = ''
+  fieldErrors.celular_adicional_2 = ''
+}
+
+function celularDigits(phone) {
+  const digits = stripPhoneDigits(phone)
+  if (digits.length === 11 && digits.startsWith('51')) return digits.slice(2)
+  return digits
+}
+
+function validateOptionalCelular(value, fieldKey, label) {
+  const trimmed = String(value ?? '').trim()
+  if (!trimmed) return null
+  if (!isValidPeruWhatsapp(trimmed)) {
+    fieldErrors[fieldKey] = `${label} no tiene un formato válido para Perú.`
+    return `${label} no tiene un formato válido para Perú.`
+  }
+  return null
+}
+
+function validateUniqueCelulares() {
+  const entries = [
+    { value: form.celular, label: 'Celular principal' },
+    { value: form.celular_adicional_1, label: 'Celular adicional 1', field: 'celular_adicional_1' },
+    { value: form.celular_adicional_2, label: 'Celular adicional 2', field: 'celular_adicional_2' },
+  ].filter((item) => String(item.value ?? '').trim())
+
+  const seen = new Map()
+  for (const item of entries) {
+    const digits = celularDigits(item.value)
+    if (!digits) continue
+    if (seen.has(digits)) {
+      const message = 'Los números de celular no deben repetirse.'
+      if (item.field) fieldErrors[item.field] = message
+      const prev = seen.get(digits)
+      if (prev?.field) fieldErrors[prev.field] = message
+      return message
+    }
+    seen.set(digits, item)
+  }
+  return null
 }
 
 function hasValidCoordinates() {
@@ -223,6 +282,12 @@ async function lookupDni(manual = false) {
   }
 }
 
+function isPhotoReady(file) {
+  if (!file) return false
+  const size = file.size ?? file?.raw?.size
+  return typeof size === 'number' && size > 0
+}
+
 function validate() {
   clearFieldErrors()
   let firstError = null
@@ -235,6 +300,9 @@ function validate() {
   if (!form.nombres.trim()) firstError = firstError ?? 'Ingrese los nombres.'
   if (!form.apellidos.trim()) firstError = firstError ?? 'Ingrese los apellidos.'
   if (!form.celular.trim()) firstError = firstError ?? 'Ingrese el celular / WhatsApp.'
+  firstError = validateOptionalCelular(form.celular_adicional_1, 'celular_adicional_1', 'Celular adicional 1') ?? firstError
+  firstError = validateOptionalCelular(form.celular_adicional_2, 'celular_adicional_2', 'Celular adicional 2') ?? firstError
+  firstError = validateUniqueCelulares() ?? firstError
   if (!form.direccion.trim()) firstError = firstError ?? 'Ingrese la dirección.'
 
   if (!hasValidCoordinates()) {
@@ -248,11 +316,11 @@ function validate() {
     }
   }
 
-  if (!facadePhoto.value) {
+  if (!isPhotoReady(facadePhoto.value)) {
     fieldErrors.fachada = 'La foto de fachada es obligatoria'
     firstError = firstError ?? 'La foto de fachada es obligatoria'
   }
-  if (!receiptPhoto.value) {
+  if (!isPhotoReady(receiptPhoto.value)) {
     fieldErrors.recibo = 'El recibo de luz o agua es obligatorio'
     firstError = firstError ?? 'El recibo de luz o agua es obligatorio'
   }
@@ -263,7 +331,7 @@ function validate() {
 async function submit() {
   const err = validate()
   if (err) {
-    error.value = err
+    goToast.error(err)
     return
   }
 
@@ -276,9 +344,13 @@ async function submit() {
       nombres: form.nombres.trim(),
       apellidos: form.apellidos.trim(),
       celular: form.celular.trim(),
+      celular_adicional_1: form.celular_adicional_1.trim() || null,
+      celular_adicional_2: form.celular_adicional_2.trim() || null,
       direccion: form.direccion.trim(),
       referencia: form.referencia.trim() || null,
       zona: form.zona.trim() || null,
+      fecha_tentativa_instalacion: form.fecha_tentativa_instalacion || null,
+      turno_tentativo_instalacion: form.turno_tentativo_instalacion || null,
       latitud: form.latitud ? parseFloat(form.latitud) : null,
       longitud: form.longitud ? parseFloat(form.longitud) : null,
       pppoe_plan_id: form.pppoe_plan_id ? Number(form.pppoe_plan_id) : null,
@@ -289,14 +361,14 @@ async function submit() {
 
     const evidenceError = await uploadRequiredEvidences(savedProspect.value.id)
     if (evidenceError) {
-      error.value = evidenceError
+      goToast.warn(evidenceError)
       return
     }
 
     saved.value = true
+    goToast.success(data.message ?? 'Prospecto registrado correctamente.')
   } catch (e) {
-    error.value = e.response?.data?.message
-      ?? (e.response?.data?.errors ? Object.values(e.response.data.errors).flat().join(' ') : 'No se pudo registrar el prospecto.')
+    goToast.apiError(e, 'No se pudo registrar el prospecto.')
   } finally {
     saving.value = false
   }
@@ -306,8 +378,11 @@ function resetForm() {
   saved.value = false
   savedProspect.value = null
   Object.assign(form, {
-    dni: '', nombres: '', apellidos: '', celular: '', direccion: '',
-    referencia: '', zona: '', latitud: '', longitud: '', pppoe_plan_id: '',
+    dni: '', nombres: '', apellidos: '', celular: '',
+    celular_adicional_1: '', celular_adicional_2: '',
+    direccion: '', referencia: '', zona: '', fecha_tentativa_instalacion: '',
+    turno_tentativo_instalacion: '',
+    latitud: '', longitud: '', pppoe_plan_id: '',
   })
   facadePhoto.value = null
   receiptPhoto.value = null
@@ -318,6 +393,14 @@ function resetForm() {
   resetAbonadoLookup()
   reniecError.value = ''
 }
+
+watch(facadePhoto, (file) => {
+  if (file) fieldErrors.fachada = ''
+})
+
+watch(receiptPhoto, (file) => {
+  if (file) fieldErrors.recibo = ''
+})
 
 onMounted(async () => {
   await settingsStore.loadConfig()
@@ -343,7 +426,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content ventas-module ventas-registrar-prospecto" data-module="ventas">
     <ModuleHeader
       eyebrow="Ventas"
       title="Registrar prospecto"
@@ -380,8 +463,6 @@ onMounted(async () => {
     </div>
 
     <template v-else>
-      <p v-if="error" class="alert-error">{{ error }}</p>
-
       <div class="wizard-abonado-layout">
         <div class="wizard-abonado-layout__left space-y-3">
           <SectionCard title="Datos del prospecto" body-class="space-y-3">
@@ -420,6 +501,18 @@ onMounted(async () => {
               <div>
                 <label class="block text-xs font-medium text-gray-600 mb-1">Celular / WhatsApp *</label>
                 <input v-model="form.celular" type="text" class="input" />
+              </div>
+            </div>
+            <div class="form-grid-2">
+              <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1">Celular adicional 1</label>
+                <input v-model="form.celular_adicional_1" type="text" class="input" />
+                <p v-if="fieldErrors.celular_adicional_1" class="text-[11px] text-red-600 mt-0.5">{{ fieldErrors.celular_adicional_1 }}</p>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1">Celular adicional 2</label>
+                <input v-model="form.celular_adicional_2" type="text" class="input" />
+                <p v-if="fieldErrors.celular_adicional_2" class="text-[11px] text-red-600 mt-0.5">{{ fieldErrors.celular_adicional_2 }}</p>
               </div>
             </div>
             <AbonadoFoundCard
@@ -468,6 +561,28 @@ onMounted(async () => {
                 </select>
               </div>
             </div>
+            <div class="form-grid-2">
+              <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1">Fecha tentativa de instalación</label>
+                <input
+                  v-model="form.fecha_tentativa_instalacion"
+                  type="date"
+                  class="input"
+                  :min="minFechaTentativa"
+                />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-gray-600 mb-1">Turno tentativo</label>
+                <select v-model="form.turno_tentativo_instalacion" class="input">
+                  <option v-for="opt in turnoVentasOptions" :key="opt.value || 'none'" :value="opt.value">
+                    {{ opt.label }}
+                  </option>
+                </select>
+              </div>
+            </div>
+            <p class="text-[11px] text-gray-500">
+              Fecha y turno referenciales de ventas. Atención al cliente los confirmará o ajustará al generar la instalación.
+            </p>
             <div class="form-grid-2">
               <div>
                 <label class="block text-xs font-medium text-gray-600 mb-1">Latitud *</label>

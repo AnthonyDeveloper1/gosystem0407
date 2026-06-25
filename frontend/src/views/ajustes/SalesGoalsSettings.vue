@@ -124,7 +124,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Ajustes"
       title="Metas de ventas"

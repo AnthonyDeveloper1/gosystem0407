@@ -74,7 +74,7 @@ onMounted(() => load(1))
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content clients-module-go" data-module="clients">
     <ModuleHeader
       title="Evidencias de clientes"
       subtitle="Galería global de fotos comerciales, técnicas y de soporte."

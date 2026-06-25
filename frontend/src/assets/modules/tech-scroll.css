@@ -1,0 +1,57 @@
+/* Routers y subredes: altura fija del grid + scroll interno por panel */
+.tech-module.page-content {
+  height: calc(100vh - 8.5rem);
+  max-height: calc(100vh - 8.5rem);
+  min-height: calc(100vh - 8.5rem);
+  overflow: hidden;
+}
+
+.tech-module .tech-module__grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.tech-module .tech-panel {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tech-module .tech-panel__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.tech-module .tech-panel__body > .tech-pagination {
+  flex-shrink: 0;
+  margin-top: auto;
+}
+
+.tech-module .tech-info {
+  min-height: 0;
+}
+
+@media (max-width: 1100px) {
+  .tech-module.page-content {
+    height: auto;
+    max-height: none;
+  }
+
+  .tech-module .tech-module__grid {
+    grid-template-rows: auto;
+    height: auto;
+    max-height: none;
+  }
+
+  .tech-module .tech-panel {
+    min-height: 280px;
+    max-height: min(50vh, 420px);
+    height: auto;
+  }
+}

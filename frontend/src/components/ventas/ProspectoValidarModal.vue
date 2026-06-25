@@ -93,6 +93,26 @@ async function submit() {
         <template v-else-if="detail">
           <p class="ventas-op-modal__name">{{ detail.nombre_completo }}</p>
           <p class="ventas-op-modal__meta">DNI {{ detail.dni }} · {{ detail.celular }}</p>
+          <p
+            v-if="detail.celular_adicional_1 || detail.celular_adicional_2"
+            class="ventas-op-modal__meta"
+          >
+            <template v-if="detail.celular_adicional_1">Adicional 1: {{ detail.celular_adicional_1 }}</template>
+            <template v-if="detail.celular_adicional_1 && detail.celular_adicional_2"> · </template>
+            <template v-if="detail.celular_adicional_2">Adicional 2: {{ detail.celular_adicional_2 }}</template>
+          </p>
+          <p v-if="detail.fecha_tentativa_instalacion" class="ventas-op-modal__meta ventas-op-modal__meta--fecha">
+            <strong>Fecha tentativa (ventas):</strong> {{ detail.fecha_tentativa_instalacion }}
+            <span class="block text-[11px] text-gray-500 mt-0.5 font-normal">
+              Atención al cliente puede confirmarla o cambiarla al registrar e instalar.
+            </span>
+          </p>
+          <p v-if="detail.turno_tentativo_label" class="ventas-op-modal__meta ventas-op-modal__meta--fecha">
+            <strong>Turno tentativo (ventas):</strong> {{ detail.turno_tentativo_label }}
+            <span class="block text-[11px] text-gray-500 mt-0.5 font-normal">
+              Atención al cliente puede confirmarlo o cambiarlo al programar la instalación.
+            </span>
+          </p>
           <p class="ventas-op-modal__meta truncate" :title="detail.direccion">{{ detail.direccion }}</p>
           <p class="ventas-op-modal__meta">Vendedora: {{ detail.registered_by_name || '—' }}</p>
 

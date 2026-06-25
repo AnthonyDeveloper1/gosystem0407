@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page-content map-page">
+  <div class="page-content clients-module-go map-page" data-module="clients">
     <ModuleHeader
       eyebrow="Clientes"
       title="Mapa de clientes"

@@ -1,0 +1,267 @@
+/**
+ * GO Systems — shell de páginas app (tablas, cards, toolbars)
+ * Headers: components/headers.css | Módulos: assets/modules/*
+ */
+
+/* Scope: páginas app */
+.page-content[data-module="app"],
+.page-content:not([data-module]):not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub),
+.app-main .page-content[data-module="app"],
+.app-main .page-content:not([data-module]):not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) {
+  /* anchor */
+}
+
+/* ══════════════════════════════════════════════
+   CARD-TABLE / PANELES DE LISTADO
+   ══════════════════════════════════════════════ */
+
+.page-content[data-module="app"] .card-table,
+.page-content:not([data-module]):not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table {
+  background: var(--go-surface) !important;
+  border: 1px solid var(--go-border) !important;
+  border-radius: var(--go-radius-lg) !important;
+  box-shadow: var(--tech-shadow-panel) !important;
+  overflow: hidden;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) > .module-header + .card-table,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) > .module-header ~ .card-table:first-of-type {
+  border-radius: var(--go-radius-lg) !important;
+  border-top: 1px solid var(--go-border) !important;
+  margin-top: 0 !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .card-header-go:first-child,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .toolbar-go--title {
+  min-height: 38px !important;
+  padding: 0.5rem 0.875rem !important;
+  background: linear-gradient(
+    180deg,
+    var(--go-primary-soft) 0%,
+    color-mix(in srgb, var(--go-primary-soft) 70%, white) 100%
+  ) !important;
+  border-bottom: 1px solid var(--go-border) !important;
+  border-radius: 0 !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .card-header-go:first-child .card-header-go__title,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .card-header-go:first-child .section-header-go__title {
+  color: var(--go-primary-deep) !important;
+  font-size: var(--fs-md) !important;
+  font-weight: 600 !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .card-header-go:first-child .card-header-go__subtitle,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .card-header-go:first-child .card-header-go__meta {
+  color: var(--go-text-muted) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .toolbar-go,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .filters-bar {
+  margin-bottom: 0.75rem !important;
+  padding: 0.625rem 0.75rem !important;
+  background: var(--go-surface) !important;
+  border: 1px solid var(--go-border) !important;
+  border-radius: var(--go-radius) !important;
+  box-shadow: var(--tech-shadow-panel) !important;
+  gap: 0.5rem !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .toolbar-go,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-table > .toolbar-go--in-card {
+  margin-bottom: 0 !important;
+  border-radius: 0 !important;
+  border: none !important;
+  border-bottom: 1px solid var(--go-border) !important;
+  box-shadow: none !important;
+  background: var(--go-surface-soft) !important;
+}
+
+/* ══════════════════════════════════════════════
+   SECTION CARDS — headers claros
+   ══════════════════════════════════════════════ */
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-compact.section-card {
+  border-radius: var(--go-radius) !important;
+  border: 1px solid var(--go-border) !important;
+  box-shadow: var(--tech-shadow-panel) !important;
+  background: var(--go-surface) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card-header,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card__header,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card > .card-header-go,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-header-go,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-header-go {
+  min-height: 38px !important;
+  padding: 0.5rem 0.875rem !important;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--go-primary) 8%, white) 0%,
+    color-mix(in srgb, var(--go-primary) 4%, white) 100%
+  ) !important;
+  border-bottom: 1px solid var(--go-border) !important;
+  border-radius: 0 !important;
+  color: var(--go-text) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card-title,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card__title,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-header-go__title,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-header-go__title {
+  font-size: var(--fs-md) !important;
+  font-weight: 600 !important;
+  color: var(--go-primary-deep) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card-subtitle,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card__subtitle,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .card-header-go__subtitle {
+  color: var(--go-text-muted) !important;
+  font-size: var(--fs-xs) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card-header-icon,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .section-card__icon {
+  color: var(--go-primary-deep) !important;
+}
+
+/* Headers de tablas tipo isp-table-card (ficha / dashboard parcial) */
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .isp-table-card__head {
+  background: var(--go-surface) !important;
+  color: var(--go-text) !important;
+  border-bottom: 1px solid var(--go-border) !important;
+}
+
+/* Paneles legacy isp-panel */
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .isp-panel__head {
+  background: linear-gradient(
+    180deg,
+    var(--go-primary-soft) 0%,
+    color-mix(in srgb, var(--go-primary-soft) 70%, white) 100%
+  ) !important;
+  border-bottom: 1px solid var(--go-border) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .isp-panel__title {
+  color: var(--go-primary-deep) !important;
+}
+
+/* ══════════════════════════════════════════════
+   TABLAS — sin zebra AdminLTE
+   ══════════════════════════════════════════════ */
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .compact-table thead th,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) thead.table-head-go th,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .table-header-go th,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__table thead tr.data-table-pro__head-row th {
+  padding: 0.5rem 0.625rem !important;
+  font-size: var(--fs-table-head) !important;
+  font-weight: 600 !important;
+  text-transform: none !important;
+  letter-spacing: 0.01em !important;
+  color: var(--go-primary-deep) !important;
+  background-color: var(--go-primary-soft) !important;
+  border: none !important;
+  border-bottom: 1px solid var(--go-border) !important;
+  box-shadow: none !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__table thead tr.data-table-pro__filter-row th {
+  padding: 0.35rem 0.5rem !important;
+  font-size: var(--fs-xs) !important;
+  font-weight: 400 !important;
+  color: var(--go-text-muted) !important;
+  background: var(--go-surface-soft) !important;
+  border: none !important;
+  border-bottom: 1px solid var(--go-border) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .compact-table td,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__table tbody td {
+  padding: 0.375rem 0.625rem !important;
+  font-size: var(--fs-table-cell) !important;
+  color: var(--go-text) !important;
+  background-color: var(--go-surface) !important;
+  border: none !important;
+  border-bottom: 1px solid var(--go-border) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .compact-table tbody tr:nth-child(even) td,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .compact-table tbody tr:nth-child(odd) td,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__table tbody tr.data-table-pro__row:nth-child(even) td,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__table tbody tr.data-table-pro__row:nth-child(odd) td {
+  background-color: var(--go-surface) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .compact-table tbody tr:hover td,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__table tbody tr.data-table-pro__row:hover td {
+  background-color: color-mix(in srgb, var(--go-primary) 4%, var(--go-surface)) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__footer {
+  padding: 0.5rem 0.75rem !important;
+  font-size: var(--fs-xs) !important;
+  color: var(--go-text-muted) !important;
+  background: var(--go-surface-soft) !important;
+  border-top: 1px solid var(--go-border) !important;
+}
+
+/* ══════════════════════════════════════════════
+   INPUTS Y BOTONES — páginas legacy
+   ══════════════════════════════════════════════ */
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .input,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) select.input,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__filter-input {
+  border-radius: var(--go-radius-sm) !important;
+  border: 1px solid var(--go-border) !important;
+  background: var(--go-surface) !important;
+  font-size: var(--fs-input) !important;
+  color: var(--go-text) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .input:focus,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) select.input:focus,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .data-table-pro__filter-input:focus {
+  border-color: var(--go-primary) !important;
+  box-shadow: 0 0 0 3px var(--go-primary-glow) !important;
+  outline: none;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .btn-primary {
+  background: linear-gradient(180deg, var(--go-primary-hover) 0%, var(--go-primary) 100%) !important;
+  border: 1px solid var(--go-primary-deep) !important;
+  border-radius: var(--go-radius-sm) !important;
+  color: #fff !important;
+  font-weight: 600 !important;
+  box-shadow: 0 2px 6px rgba(22, 119, 255, 0.22) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #4a9dff 0%, var(--go-primary-hover) 100%) !important;
+  box-shadow: 0 4px 10px rgba(22, 119, 255, 0.28) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .btn-secondary {
+  border-radius: var(--go-radius-sm) !important;
+  border: 1px solid var(--go-border) !important;
+  background: var(--go-surface) !important;
+  color: var(--go-text-muted) !important;
+  font-weight: 600 !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .btn-secondary:hover:not(:disabled) {
+  background: var(--go-primary-soft) !important;
+  border-color: color-mix(in srgb, var(--go-primary) 30%, var(--go-border)) !important;
+  color: var(--go-primary-deep) !important;
+}
+
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .alert-error,
+.page-content:not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .alert-success,
+.page-content[data-module="app"] .alert-warning,
+.page-content:not([data-module]):not(.ventas-module):not(.clients-module-go):not(.tech-module):not(.smartolt-page):not(.go-settings-hub) .alert-warning {
+  border-radius: var(--go-radius) !important;
+  font-size: var(--fs-sm);
+}

@@ -122,10 +122,14 @@ class SalesProspectController extends Controller
             'dni'            => ['required', 'string', 'size:8', 'regex:/^\d{8}$/'],
             'nombres'        => ['required', 'string', 'max:100'],
             'apellidos'      => ['required', 'string', 'max:100'],
-            'celular'        => ['required', 'string', 'max:15'],
-            'direccion'      => ['required', 'string', 'max:255'],
-            'referencia'     => ['nullable', 'string', 'max:255'],
-            'zona'           => ['nullable', 'string', 'max:120'],
+            'celular'                    => ['required', 'string', 'max:15'],
+            'celular_adicional_1'        => ['nullable', 'string', 'max:15'],
+            'celular_adicional_2'        => ['nullable', 'string', 'max:15'],
+            'direccion'                  => ['required', 'string', 'max:255'],
+            'referencia'                 => ['nullable', 'string', 'max:255'],
+            'zona'                       => ['nullable', 'string', 'max:120'],
+            'fecha_tentativa_instalacion'=> ['nullable', 'date', 'after_or_equal:today'],
+            'turno_tentativo_instalacion'=> ['nullable', 'string', Rule::in(['manana', 'tarde'])],
             'latitud'        => ['required', 'numeric', 'between:-90,90'],
             'longitud'       => ['required', 'numeric', 'between:-180,180'],
             'pppoe_plan_id'  => ['nullable', 'integer', 'exists:pppoe_plans,id'],
@@ -137,6 +141,7 @@ class SalesProspectController extends Controller
         ]);
 
         try {
+            $validated = $this->prospectService->prepareStoreContactFields($validated);
             $prospect = $this->prospectService->create($validated, $request->user());
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
@@ -287,6 +292,74 @@ class SalesProspectController extends Controller
             'success' => true,
             'message' => 'Prospecto ' . ($labels[$validated['accion']] ?? 'actualizado') . ' correctamente.',
             'data'    => $this->prospectService->format($prospect),
+        ]);
+    }
+
+    public function destroy(Request $request, Prospect $prospect): JsonResponse
+    {
+        if (! $this->prospectService->canAccess($prospect, $request->user())) {
+            return response()->json(['message' => 'Prospecto no encontrado.'], 404);
+        }
+
+        try {
+            $this->prospectService->deleteProspect($prospect, $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Prospecto eliminado correctamente.',
+        ]);
+    }
+
+    public function destroyBulk(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'ids'   => ['required', 'array', 'min:1'],
+            'ids.*' => ['integer', 'distinct'],
+        ]);
+
+        $deleted = [];
+        $failed = [];
+
+        foreach ($validated['ids'] as $id) {
+            $prospect = Prospect::query()->find($id);
+
+            if (! $prospect) {
+                $failed[] = ['id' => $id, 'message' => 'Prospecto no encontrado.'];
+                continue;
+            }
+
+            if (! $this->prospectService->canAccess($prospect, $request->user())) {
+                $failed[] = ['id' => $id, 'message' => 'Prospecto no encontrado.'];
+                continue;
+            }
+
+            try {
+                $this->prospectService->deleteProspect($prospect, $request->user());
+                $deleted[] = $id;
+            } catch (RuntimeException $e) {
+                $failed[] = ['id' => $id, 'message' => $e->getMessage()];
+            }
+        }
+
+        if ($deleted === [] && $failed !== []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No se pudo eliminar ningún prospecto.',
+                'deleted' => $deleted,
+                'failed'  => $failed,
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => $failed === []
+                ? 'Prospecto(s) eliminado(s) correctamente.'
+                : 'Algunos prospectos no pudieron eliminarse.',
+            'deleted' => $deleted,
+            'failed'  => $failed,
         ]);
     }
 

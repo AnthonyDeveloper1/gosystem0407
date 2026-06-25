@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, onBeforeUnmount } from 'vue'
+import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { validateImageFile, formatFileSize } from '@/services/clientEvidence'
 
 const props = defineProps({
@@ -9,11 +9,14 @@ const props = defineProps({
   showGdHint: { type: Boolean, default: false },
   gdAvailable: { type: Boolean, default: true },
   compact: { type: Boolean, default: false },
+  stacked: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['update:modelValue', 'error'])
 
-const fileInput = ref(null)
+const rootRef = ref(null)
+const cameraInput = ref(null)
+const galleryInput = ref(null)
 const previewUrl = ref('')
 const localError = ref('')
 
@@ -22,6 +25,23 @@ function revokePreview() {
     URL.revokeObjectURL(previewUrl.value)
     previewUrl.value = ''
   }
+}
+
+function syncPreviewFromModel(file) {
+  if (!file) {
+    revokePreview()
+    return
+  }
+  if (!previewUrl.value) {
+    previewUrl.value = URL.createObjectURL(file)
+  }
+}
+
+async function scrollPickerIntoView() {
+  await nextTick()
+  requestAnimationFrame(() => {
+    rootRef.value?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
 }
 
 function setFile(file) {
@@ -35,68 +55,104 @@ function setFile(file) {
   revokePreview()
   previewUrl.value = URL.createObjectURL(file)
   emit('update:modelValue', file)
+  scrollPickerIntoView()
 }
 
 function onFileChange(e) {
   const file = e.target.files?.[0]
+  if (e.target) e.target.value = ''
   if (!file) return
   setFile(file)
-  e.target.value = ''
 }
 
-function changePhoto() {
-  fileInput.value?.click()
+function openCamera() {
+  if (props.disabled) return
+  cameraInput.value?.click()
+}
+
+function openGallery() {
+  if (props.disabled) return
+  galleryInput.value?.click()
 }
 
 function removePhoto() {
   revokePreview()
   emit('update:modelValue', null)
   localError.value = ''
-  if (fileInput.value) fileInput.value.value = ''
+  if (cameraInput.value) cameraInput.value.value = ''
+  if (galleryInput.value) galleryInput.value.value = ''
 }
 
-watch(() => props.modelValue, (file) => {
-  if (!file) {
-    revokePreview()
-  }
-})
+watch(() => props.modelValue, syncPreviewFromModel, { immediate: true })
 
 onBeforeUnmount(revokePreview)
 </script>
 
 <template>
-  <div class="evidence-photo-picker" :class="{ 'evidence-photo-picker--compact': compact }">
+  <div
+    ref="rootRef"
+    class="evidence-photo-picker"
+    :class="{
+      'evidence-photo-picker--compact': compact,
+      'evidence-photo-picker--stacked': stacked,
+    }"
+  >
     <input
-      :id="inputId"
-      ref="fileInput"
+      :id="`${inputId}-camera`"
+      ref="cameraInput"
       type="file"
       accept="image/*"
       capture="environment"
-      class="sr-only"
+      class="evidence-photo-picker__file-input"
       :disabled="disabled"
+      tabindex="-1"
+      aria-hidden="true"
+      @change="onFileChange"
+    />
+    <input
+      :id="`${inputId}-gallery`"
+      ref="galleryInput"
+      type="file"
+      accept="image/jpeg,image/png,image/webp,image/*"
+      class="evidence-photo-picker__file-input"
+      :disabled="disabled"
+      tabindex="-1"
+      aria-hidden="true"
       @change="onFileChange"
     />
 
     <template v-if="!modelValue">
-      <label
-        :for="inputId"
+      <div
         class="evidence-photo-picker__drop"
         :class="{ 'opacity-60 pointer-events-none': disabled }"
       >
-        <span :class="compact ? 'text-xs text-gray-600' : 'text-sm text-gray-600'">Seleccionar o tomar foto</span>
+        <span :class="compact ? 'text-xs text-gray-600' : 'text-sm text-gray-600'">
+          Agregue la evidencia fotográfica
+        </span>
         <span v-if="!compact" class="text-[11px] text-gray-400 mt-1">Máx. 8 MB · Se guardará optimizada.</span>
-      </label>
+        <div class="evidence-photo-picker__pick-actions">
+          <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openCamera">
+            Tomar foto
+          </button>
+          <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openGallery">
+            Elegir de galería
+          </button>
+        </div>
+      </div>
       <p v-if="!compact" class="text-[11px] text-gray-400 mt-1">No se seleccionó ninguna imagen</p>
     </template>
 
     <template v-else>
       <div class="evidence-photo-picker__preview">
         <img :src="previewUrl" alt="Vista previa" class="evidence-photo-picker__thumb" />
-        <div class="min-w-0 flex-1">
-          <p class="text-xs font-medium text-gray-800 truncate">{{ modelValue.name }}</p>
-          <p class="text-[11px] text-gray-500">{{ formatFileSize(modelValue.size) }}</p>
-          <div class="flex flex-wrap gap-2 mt-2">
-            <button type="button" class="btn-secondary !text-xs !py-1 !px-2" :disabled="disabled" @click="changePhoto">
+        <div class="evidence-photo-picker__meta">
+          <p class="evidence-photo-picker__name">{{ modelValue.name || 'Imagen seleccionada' }}</p>
+          <p class="evidence-photo-picker__size">{{ formatFileSize(modelValue.size) }}</p>
+          <div class="evidence-photo-picker__actions">
+            <button type="button" class="btn-secondary !text-xs !py-1 !px-2" :disabled="disabled" @click="openCamera">
+              Tomar otra
+            </button>
+            <button type="button" class="btn-secondary !text-xs !py-1 !px-2" :disabled="disabled" @click="openGallery">
               Cambiar foto
             </button>
             <button type="button" class="btn-secondary !text-xs !py-1 !px-2" :disabled="disabled" @click="removePhoto">
@@ -118,27 +174,80 @@ onBeforeUnmount(revokePreview)
 </template>
 
 <style scoped>
+.evidence-photo-picker {
+  min-width: 0;
+  scroll-margin-top: 5rem;
+  scroll-margin-bottom: 6rem;
+}
+
+.evidence-photo-picker__file-input {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .evidence-photo-picker__drop {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  align-items: stretch;
   padding: 12px;
   border: 1px dashed #d1d5db;
   border-radius: 8px;
-  cursor: pointer;
   background: #f9fafb;
-  transition: border-color 0.15s ease;
 }
 
-.evidence-photo-picker__drop:hover {
-  border-color: #9ca3af;
+.evidence-photo-picker__pick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.evidence-photo-picker__pick-btn {
+  flex: 1 1 calc(50% - 4px);
+  min-width: 0;
+  justify-content: center;
+  font-size: 12px !important;
+  padding: 8px 10px !important;
 }
 
 .evidence-photo-picker__preview {
   display: flex;
   gap: 12px;
   align-items: flex-start;
+  min-width: 0;
+}
+
+.evidence-photo-picker__meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.evidence-photo-picker__name {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2937;
+  line-height: 1.35;
+  word-break: break-all;
+}
+
+.evidence-photo-picker__size {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: #6b7280;
+  line-height: 1.3;
+}
+
+.evidence-photo-picker__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .evidence-photo-picker__thumb {
@@ -163,14 +272,30 @@ onBeforeUnmount(revokePreview)
   gap: 8px;
 }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  border: 0;
+.evidence-photo-picker--stacked .evidence-photo-picker__preview {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.evidence-photo-picker--stacked .evidence-photo-picker__thumb {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  max-height: 180px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  align-self: center;
+}
+
+.evidence-photo-picker--stacked .evidence-photo-picker__actions {
+  margin-top: 6px;
+}
+
+.evidence-photo-picker--stacked .evidence-photo-picker__actions .btn-secondary {
+  flex: 1 1 calc(50% - 3px);
+  min-width: 0;
+  justify-content: center;
+  text-align: center;
 }
 </style>

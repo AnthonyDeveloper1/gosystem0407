@@ -5,12 +5,13 @@ import IconBtn from '@/components/ui/IconBtn.vue'
 import zonesApi from '@/services/zones'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const auth = useAuthStore()
 
 const zones = ref([])
 const loading = ref(true)
-const msg = ref('')
 const error = ref('')
 
 const search = ref('')
@@ -152,10 +153,10 @@ async function saveZone() {
     const payload = buildPayload()
     if (modalMode.value === 'create') {
       await zonesApi.create(payload)
-      msg.value = 'Zona creada correctamente.'
+      goToast.success('Zona creada correctamente.')
     } else {
       await zonesApi.update(form.id, payload)
-      msg.value = 'Zona actualizada correctamente.'
+      goToast.success('Zona actualizada correctamente.')
     }
     closeModal()
     await load()
@@ -163,7 +164,7 @@ async function saveZone() {
     if (e.response?.status === 422) {
       modalErrors.value = e.response.data.errors ?? {}
     } else {
-      error.value = e.response?.data?.message ?? 'Error al guardar la zona.'
+      goToast.apiError(e, 'Error al guardar la zona.')
     }
   } finally {
     modalSaving.value = false
@@ -174,10 +175,10 @@ async function toggleStatus(zone) {
   if (!canManage.value) return
   try {
     await zonesApi.toggleStatus(zone.id)
-    msg.value = zone.status === 'activa' ? 'Zona desactivada.' : 'Zona activada.'
+    goToast.success(zone.status === 'activa' ? 'Zona desactivada.' : 'Zona activada.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error al cambiar el estado.'
+    goToast.apiError(e, 'Error al cambiar el estado.')
   }
 }
 
@@ -186,10 +187,10 @@ async function removeZone(zone) {
   if (!confirm(`¿Eliminar la zona "${zone.name}"?`)) return
   try {
     await zonesApi.remove(zone.id)
-    msg.value = 'Zona eliminada.'
+    goToast.success('Zona eliminada.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error al eliminar.'
+    goToast.apiError(e, 'Error al eliminar.')
   }
 }
 
@@ -212,7 +213,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Configuración"
       title="Zonas de cobertura"
@@ -227,8 +228,6 @@ onMounted(load)
         </button>
       </template>
     </ModuleHeader>
-
-    <div v-if="msg" class="alert-success">{{ msg }}</div>
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div class="filters-bar">

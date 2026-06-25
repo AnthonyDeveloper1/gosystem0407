@@ -58,6 +58,20 @@ const googleMapsLink = computed(() => {
 
 const isEnRegistro = computed(() => props.prospect?.estado === 'en_registro')
 
+const estadoBadgeClass = computed(() => {
+  if (!props.prospect) return ''
+  return props.isSellerView
+    ? sellerMisVentasEstadoBadgeClass(props.prospect.estado)
+    : ventasEstadoBadgeClass(props.prospect.estado)
+})
+
+const estadoLabel = computed(() => {
+  if (!props.prospect) return ''
+  return props.isSellerView
+    ? sellerMisVentasEstadoLabel(props.prospect)
+    : ventasEstadoLabel(props.prospect)
+})
+
 watch(() => props.open, (isOpen) => {
   if (!isOpen) {
     resetValidationState()
@@ -215,7 +229,45 @@ async function cancelarRegistro() {
       @click.self="close"
     >
       <div class="ventas-op-modal ventas-op-modal--ficha" role="dialog" aria-labelledby="ventas-ficha-title">
-        <div class="ventas-op-modal__head">
+        <header v-if="!loading && prospect" class="ventas-ficha-hero">
+          <div class="ventas-ficha-hero__top">
+            <p id="ventas-ficha-title" class="ventas-ficha-hero__kicker">Ficha del prospecto</p>
+            <button type="button" class="ventas-op-modal__close" title="Cerrar" aria-label="Cerrar" @click="close">✕</button>
+          </div>
+
+          <h2 class="ventas-ficha-hero__name">{{ prospect.nombre_completo }}</h2>
+
+          <div class="ventas-ficha-hero__identity">
+            <p class="ventas-ficha-hero__meta">
+              <span>DNI <strong class="ventas-ficha-hero__mono">{{ prospect.dni }}</strong></span>
+              <span class="ventas-ficha-hero__sep" aria-hidden="true">·</span>
+              <span>Celular <strong>{{ prospect.celular || '—' }}</strong></span>
+            </p>
+            <span :class="estadoBadgeClass">{{ estadoLabel }}</span>
+          </div>
+
+          <div class="ventas-ficha-hero__actions">
+            <button
+              v-if="prospect.celular"
+              type="button"
+              class="ventas-ficha-hero__btn ventas-ficha-hero__btn--whatsapp"
+              @click="openWhatsapp"
+            >
+              WhatsApp
+            </button>
+            <button
+              v-if="prospect.celular"
+              type="button"
+              class="ventas-ficha-hero__btn ventas-ficha-hero__btn--copy"
+              @click="copyPhone"
+            >
+              Copiar
+            </button>
+            <span v-if="copyNotice" class="ventas-ficha-hero__notice">{{ copyNotice }}</span>
+          </div>
+        </header>
+
+        <div v-else class="ventas-op-modal__head ventas-op-modal__head--ficha-loading">
           <h3 id="ventas-ficha-title" class="ventas-op-modal__title">Ficha del prospecto</h3>
           <button type="button" class="ventas-op-modal__close" title="Cerrar" aria-label="Cerrar" @click="close">✕</button>
         </div>
@@ -226,8 +278,8 @@ async function cancelarRegistro() {
           <template v-else-if="prospect">
             <div class="ventas-op-ficha-layout">
               <div class="ventas-op-ficha-layout__left">
-                <section class="ventas-op-detail-section">
-                  <h4 class="ventas-op-detail-section__title">Datos del prospecto</h4>
+                <section class="ventas-ficha-panel">
+                  <h4 class="ventas-ficha-panel__title">Datos principales</h4>
                   <dl class="ventas-op-detail-grid">
                     <div class="ventas-op-detail-grid__item ventas-op-detail-grid__item--full">
                       <dt>Nombre completo</dt>
@@ -237,16 +289,69 @@ async function cancelarRegistro() {
                       <dt>DNI</dt>
                       <dd class="ventas-op-detail-grid__mono">{{ prospect.dni }}</dd>
                     </div>
-                    <div class="ventas-op-detail-grid__item ventas-op-detail-grid__item--full">
+                    <div class="ventas-op-detail-grid__item">
                       <dt>Celular</dt>
-                      <dd class="ventas-op-ficha-phone">
-                        <span>{{ prospect.celular }}</span>
-                        <div class="ventas-op-ficha-phone__actions">
-                          <button type="button" class="ventas-op-btn-whatsapp" @click="openWhatsapp">WhatsApp</button>
-                          <button type="button" class="ventas-op-btn-copy" @click="copyPhone">Copiar</button>
-                          <span v-if="copyNotice" class="ventas-op-ficha-phone__notice">{{ copyNotice }}</span>
-                        </div>
+                      <dd>{{ prospect.celular || '—' }}</dd>
+                    </div>
+                    <div v-if="prospect.celular_adicional_1" class="ventas-op-detail-grid__item">
+                      <dt>Celular adicional 1</dt>
+                      <dd class="ventas-op-detail-grid__mono">{{ prospect.celular_adicional_1 }}</dd>
+                    </div>
+                    <div v-if="prospect.celular_adicional_2" class="ventas-op-detail-grid__item">
+                      <dt>Celular adicional 2</dt>
+                      <dd class="ventas-op-detail-grid__mono">{{ prospect.celular_adicional_2 }}</dd>
+                    </div>
+                    <div class="ventas-op-detail-grid__item">
+                      <dt>Vendedora</dt>
+                      <dd>{{ prospect.registered_by_name || '—' }}</dd>
+                    </div>
+                    <div class="ventas-op-detail-grid__item">
+                      <dt>Estado</dt>
+                      <dd>
+                        <span :class="estadoBadgeClass">{{ estadoLabel }}</span>
                       </dd>
+                    </div>
+                    <div class="ventas-op-detail-grid__item ventas-op-detail-grid__item--full">
+                      <dt>Fecha de registro</dt>
+                      <dd>{{ prospect.created_at || '—' }}</dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section class="ventas-ficha-panel">
+                  <h4 class="ventas-ficha-panel__title">Instalación solicitada</h4>
+
+                  <div class="ventas-ficha-install-highlights">
+                    <article class="ventas-ficha-install-highlight ventas-ficha-install-highlight--fecha">
+                      <p class="ventas-ficha-install-highlight__label">Fecha tentativa de instalación</p>
+                      <p
+                        class="ventas-ficha-install-highlight__value"
+                        :class="{ 'ventas-ficha-install-highlight__value--empty': !prospect.fecha_tentativa_instalacion }"
+                      >
+                        {{ prospect.fecha_tentativa_instalacion || 'Sin definir' }}
+                      </p>
+                    </article>
+
+                    <article class="ventas-ficha-install-highlight ventas-ficha-install-highlight--turno">
+                      <p class="ventas-ficha-install-highlight__label">Turno tentativo</p>
+                      <p
+                        class="ventas-ficha-install-highlight__value"
+                        :class="{ 'ventas-ficha-install-highlight__value--empty': !prospect.turno_tentativo_label }"
+                      >
+                        {{ prospect.turno_tentativo_label || 'Sin definir' }}
+                      </p>
+                    </article>
+                  </div>
+
+                  <div class="ventas-ficha-install-notes">
+                    <p>La fecha tentativa es referencial de ventas; atención confirma la definitiva al programar la instalación.</p>
+                    <p>El turno tentativo puede confirmarse o cambiarse en atención.</p>
+                  </div>
+
+                  <dl class="ventas-op-detail-grid ventas-op-detail-grid--install-details">
+                    <div class="ventas-op-detail-grid__item ventas-op-detail-grid__item--full">
+                      <dt>Plan interesado</dt>
+                      <dd>{{ prospect.plan_nombre || '—' }}</dd>
                     </div>
                     <div class="ventas-op-detail-grid__item ventas-op-detail-grid__item--full">
                       <dt>Dirección</dt>
@@ -260,36 +365,11 @@ async function cancelarRegistro() {
                       <dt>Zona / sector</dt>
                       <dd>{{ prospect.zona || '—' }}</dd>
                     </div>
-                    <div class="ventas-op-detail-grid__item">
-                      <dt>Plan interesado</dt>
-                      <dd>{{ prospect.plan_nombre || '—' }}</dd>
-                    </div>
-                    <div class="ventas-op-detail-grid__item">
-                      <dt>Vendedora</dt>
-                      <dd>{{ prospect.registered_by_name || '—' }}</dd>
-                    </div>
-                    <div class="ventas-op-detail-grid__item">
-                      <dt>Fecha de registro</dt>
-                      <dd>{{ prospect.created_at || '—' }}</dd>
-                    </div>
-                    <div class="ventas-op-detail-grid__item">
-                      <dt>Estado</dt>
-                      <dd>
-                        <span
-                          v-if="isSellerView"
-                          :class="sellerMisVentasEstadoBadgeClass(prospect.estado)"
-                        >{{ sellerMisVentasEstadoLabel(prospect) }}</span>
-                        <span
-                          v-else
-                          :class="ventasEstadoBadgeClass(prospect.estado)"
-                        >{{ ventasEstadoLabel(prospect) }}</span>
-                      </dd>
-                    </div>
                   </dl>
                 </section>
 
-                <section class="ventas-op-detail-section">
-                  <h4 class="ventas-op-detail-section__title">Ubicación</h4>
+                <section class="ventas-ficha-panel">
+                  <h4 class="ventas-ficha-panel__title">Ubicación</h4>
                   <div v-if="hasGps" class="ventas-op-detail-location">
                     <dl class="ventas-op-detail-grid ventas-op-detail-grid--compact">
                       <div class="ventas-op-detail-grid__item">
@@ -311,18 +391,18 @@ async function cancelarRegistro() {
                       :href="googleMapsLink"
                       target="_blank"
                       rel="noopener noreferrer"
-                      class="btn-secondary ventas-op-detail-location__map-btn"
+                      class="ventas-ficha-panel__link-btn"
                     >
                       Abrir en Google Maps
                     </a>
                   </div>
-                  <p v-else class="ventas-op-detail-warning">Falta ubicación GPS</p>
+                  <p v-else class="ventas-ficha-panel__empty">Sin ubicación GPS registrada</p>
                 </section>
               </div>
 
               <div class="ventas-op-ficha-layout__right">
-                <section class="ventas-op-detail-section">
-                  <h4 class="ventas-op-detail-section__title">Evidencias</h4>
+                <section class="ventas-ficha-panel">
+                  <h4 class="ventas-ficha-panel__title">Evidencias</h4>
                   <div class="ventas-op-detail-evidence-stack">
                     <article class="ventas-op-detail-evidence-card">
                       <p class="ventas-op-detail-evidence-card__label">Foto de fachada</p>
@@ -348,7 +428,7 @@ async function cancelarRegistro() {
                           Ampliar imagen
                         </button>
                       </template>
-                      <p v-else class="ventas-op-detail-warning">Falta foto de fachada</p>
+                      <p v-else class="ventas-op-detail-evidence-card__empty">Sin archivo cargado</p>
                     </article>
 
                     <article class="ventas-op-detail-evidence-card">
@@ -375,57 +455,62 @@ async function cancelarRegistro() {
                           Ampliar imagen
                         </button>
                       </template>
-                      <p v-else class="ventas-op-detail-warning">Falta recibo agua/luz</p>
+                      <p v-else class="ventas-op-detail-evidence-card__empty">Sin archivo cargado</p>
                     </article>
                   </div>
                 </section>
 
-                <section v-if="validationMode" class="ventas-op-detail-section ventas-op-ficha-actions">
-                  <h4 class="ventas-op-detail-section__title">Validación</h4>
-                  <template v-if="isEnRegistro">
-                    <button
-                      type="button"
-                      class="btn-primary ventas-op-ficha-actions__btn"
-                      :disabled="busy"
-                      @click="continuarRegistro"
-                    >
-                      Continuar registro
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-secondary ventas-op-ficha-actions__btn"
-                      :disabled="busy"
-                      @click="cancelarRegistro"
-                    >
-                      Cancelar registro
-                    </button>
-                  </template>
-                  <template v-else>
-                    <button
-                      type="button"
-                      class="btn-primary ventas-op-ficha-actions__btn"
-                      :disabled="busy"
-                      @click="openApproveConfirm"
-                    >
-                      Aprobar prospecto
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-secondary ventas-op-ficha-actions__btn"
-                      :disabled="busy"
-                      @click="openMotivoModal('observar')"
-                    >
-                      Observar
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-secondary ventas-op-ficha-actions__btn ventas-op-modal__reject-btn"
-                      :disabled="busy"
-                      @click="openMotivoModal('rechazar')"
-                    >
-                      Rechazar
-                    </button>
-                  </template>
+                <section v-if="validationMode" class="ventas-ficha-panel ventas-ficha-panel--validation">
+                  <h4 class="ventas-ficha-panel__title">Validación</h4>
+                  <p class="ventas-ficha-validation__intro">
+                    Revisa los datos y evidencias antes de aprobar el prospecto.
+                  </p>
+                  <div class="ventas-ficha-validation__actions">
+                    <template v-if="isEnRegistro">
+                      <button
+                        type="button"
+                        class="btn-primary ventas-ficha-validation__btn"
+                        :disabled="busy"
+                        @click="continuarRegistro"
+                      >
+                        Continuar registro
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary ventas-ficha-validation__btn"
+                        :disabled="busy"
+                        @click="cancelarRegistro"
+                      >
+                        Cancelar registro
+                      </button>
+                    </template>
+                    <template v-else>
+                      <button
+                        type="button"
+                        class="btn-primary ventas-ficha-validation__btn"
+                        :disabled="busy"
+                        @click="openApproveConfirm"
+                      >
+                        Aprobar prospecto
+                      </button>
+                      <button
+                        type="button"
+                        class="btn-secondary ventas-ficha-validation__btn"
+                        :disabled="busy"
+                        @click="openMotivoModal('observar')"
+                      >
+                        Observar
+                      </button>
+                      <button
+                        type="button"
+                        class="ventas-ficha-validation__btn ventas-ficha-validation__btn--danger"
+                        :disabled="busy"
+                        @click="openMotivoModal('rechazar')"
+                      >
+                        Rechazar
+                      </button>
+                    </template>
+                  </div>
                 </section>
               </div>
             </div>

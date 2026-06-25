@@ -4,7 +4,9 @@ import { useRoute, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import ipPoolsApi from '@/services/ipPools'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 
@@ -13,7 +15,6 @@ const poolId = computed(() => route.params.id)
 
 const saving = ref(false)
 const loading = ref(false)
-const msg = ref('')
 const error = ref('')
 
 const form = reactive({
@@ -47,7 +48,6 @@ onMounted(async () => {
 
 async function save() {
   saving.value = true
-  msg.value = ''
   error.value = ''
   try {
     if (isEdit.value) {
@@ -57,17 +57,15 @@ async function save() {
         descripcion: form.descripcion,
         estado: form.estado,
       })
-      msg.value = 'Pool actualizada correctamente.'
+      goToast.success('Pool actualizada correctamente.')
       setTimeout(() => router.push('/configuracion/routers/catalogos/ip-pools'), 800)
     } else {
       const { data } = await ipPoolsApi.create({ ...form })
-      msg.value = data.message ?? 'Pool creada e IPs generadas correctamente.'
+      goToast.success(data.message ?? 'Pool creada e IPs generadas correctamente.')
       setTimeout(() => router.push('/configuracion/routers/catalogos/ip-pools'), 1200)
     }
   } catch (e) {
-    error.value = e.response?.data?.message ?? e.response?.data?.errors
-      ? Object.values(e.response.data.errors).flat().join(' ')
-      : 'Error al guardar.'
+    goToast.apiError(e, 'Error al guardar.')
   } finally {
     saving.value = false
   }
@@ -75,7 +73,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="page-content max-w-4xl">
+  <div class="page-content max-w-4xl" data-module="app">
     <ModuleHeader
       eyebrow="Catálogos · IP Pools"
       :title="isEdit ? 'Editar pool' : 'Nuevo pool'"
@@ -134,7 +132,6 @@ async function save() {
         Al guardar se generarán todas las IPs del rango en estado <strong>disponible</strong>. No se envía nada a MikroTik.
       </p>
 
-      <p v-if="msg" class="text-sm text-green-600">{{ msg }}</p>
       <p v-if="error" class="text-sm text-red-500">{{ error }}</p>
 
       <div class="flex gap-2 pt-1 border-t border-gray-100">

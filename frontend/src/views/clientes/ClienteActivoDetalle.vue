@@ -96,7 +96,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page-content client-detail-page">
+  <div class="page-content clients-module-go client-detail-page" data-module="clients">
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div v-if="loading" class="text-center py-16 text-gray-400 text-sm">Cargando detalle del cliente...</div>

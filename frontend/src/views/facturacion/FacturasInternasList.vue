@@ -6,7 +6,9 @@ import InvoiceDetailView from '@/components/facturacion/InvoiceDetailView.vue'
 import billingApi from '@/services/billing'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
@@ -17,7 +19,6 @@ const loading = ref(true)
 const actionLoading = ref(false)
 const generating = ref(false)
 const error = ref('')
-const success = ref('')
 const filterEstado = ref('')
 const search = ref('')
 const confirmModal = ref(null)
@@ -130,14 +131,13 @@ async function generarPeriodo() {
   if (!auth.isAdmin) return
   generating.value = true
   error.value = ''
-  success.value = ''
   generateOpen.value = false
   try {
     const { data } = await billingApi.generarPeriodo({ ciclo: generateCiclo.value })
-    success.value = data.message ?? 'Facturas generadas.'
+    goToast.success(data.message ?? 'Facturas generadas.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo generar el periodo.'
+    goToast.apiError(e, 'No se pudo generar el periodo.')
   } finally {
     generating.value = false
   }
@@ -162,10 +162,10 @@ async function confirmAction() {
     const payload = obsForm.value.trim() ? { observacion: obsForm.value.trim() } : {}
     if (type === 'pagar') {
       await billingApi.pagarFactura(row.id, payload)
-      success.value = 'Factura marcada como pagada.'
+      goToast.success('Factura marcada como pagada.')
     } else if (type === 'anular') {
       await billingApi.anularFactura(row.id, payload)
-      success.value = 'Factura anulada.'
+      goToast.success('Factura anulada.')
     }
     closeConfirmModal()
     if (invoiceModalOpen.value && invoiceDetail.value?.id === row.id) {
@@ -173,7 +173,7 @@ async function confirmAction() {
     }
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo completar la acción.'
+    goToast.apiError(e, 'No se pudo completar la acción.')
     actionLoading.value = false
   }
 }
@@ -197,7 +197,7 @@ loadCiclosActivos()
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader eyebrow="Facturación" title="Facturas internas" subtitle="Comprobantes internos por ciclo y proporcionales.">
       <template #actions>
         <div v-if="auth.isAdmin" class="relative">
@@ -235,7 +235,6 @@ loadCiclosActivos()
     </div>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="success" class="alert-success">{{ success }}</div>
 
     <div class="stat-cards mb-3">
       <div class="stat-card"><p class="text-lg font-bold text-gray-900">{{ stats.total ?? 0 }}</p><p class="text-[11px] text-gray-500">Total</p></div>

@@ -57,5 +57,13 @@ export default {
   testRouter(id) {
     return api.post(`/admin/routers/${id}/test`)
   },
+
+  getRouterStatus(id) {
+    return api.get(`/admin/routers/${id}/status`)
+  },
+
+  getRouterSummary(id) {
+    return api.get(`/admin/routers/${id}/summary`)
+  },
 }
 

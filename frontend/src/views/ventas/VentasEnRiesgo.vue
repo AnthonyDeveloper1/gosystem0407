@@ -32,7 +32,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content ventas-module">
+  <div class="page-content ventas-module" data-module="ventas">
     <ModuleHeader
       eyebrow="Ventas"
       title="En riesgo"

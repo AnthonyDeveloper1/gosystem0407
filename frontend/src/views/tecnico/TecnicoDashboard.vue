@@ -147,7 +147,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content tecnico-module tecnico-dash">
+  <div class="page-content tecnico-module tecnico-dash" data-module="app">
     <header class="tecnico-dash__header">
       <div class="tecnico-dash__header-main">
         <div class="tecnico-dash__avatar">{{ initials }}</div>

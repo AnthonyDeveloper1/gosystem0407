@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import SectionCard from '@/components/ui/SectionCard.vue'
 import clientsApi from '@/services/clients'
 import activeClientsApi from '@/services/activeClients'
+import { useGoToast } from '@/composables/useGoToast'
 import {
   conexionBadge,
   serviceBadge,
@@ -25,7 +26,6 @@ const siblingServicios = ref([])
 const loadingCatalog = ref(true)
 const saving = ref(false)
 const loadingIps = ref(false)
-const successMsg = ref('')
 const warnMsg = ref('')
 const errorMsg = ref('')
 const availableIps = ref([])
@@ -305,7 +305,6 @@ onMounted(loadCatalog)
 async function save() {
   saving.value = true
   errorMsg.value = ''
-  successMsg.value = ''
   warnMsg.value = ''
   try {
     const payload = {
@@ -322,7 +321,7 @@ async function save() {
       notas_tecnicas: form.notas_tecnicas || null,
     }
     const { data } = await activeClientsApi.updateServicio(props.clientId, payload)
-    successMsg.value = data.message ?? 'Servicio actualizado correctamente.'
+    goToast.success(data.message ?? 'Servicio actualizado correctamente.')
     if (data.mikrotik_pending) {
       warnMsg.value =
         'Los cambios fueron guardados en el sistema. La sincronización con MikroTik se realizará en una fase posterior o desde una acción manual.'
@@ -332,7 +331,7 @@ async function save() {
     if (form.ip_pool_id) await loadPoolIps(form.ip_pool_id)
     closeEdit()
   } catch (e) {
-    errorMsg.value = e.response?.data?.message ?? 'No se pudo guardar el servicio.'
+    goToast.apiError(e, 'No se pudo guardar el servicio.')
   } finally {
     saving.value = false
   }
@@ -343,7 +342,6 @@ const equiposColumns = ['ID', 'N° SERIE', 'MAC', 'EQUIPO', 'FECHA', 'ESTADO', '
 
 <template>
   <div class="client-servicios-tab">
-    <div v-if="successMsg" class="alert-success">{{ successMsg }}</div>
     <div v-if="warnMsg" class="alert-warning">{{ warnMsg }}</div>
     <div v-if="errorMsg" class="alert-error">{{ errorMsg }}</div>
 

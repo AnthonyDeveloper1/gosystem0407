@@ -13,7 +13,7 @@ const description = computed(
 </script>
 
 <template>
-  <div class="page-content isp-module-page">
+  <div class="page-content isp-module-page" data-module="app">
     <Panel :title="title" :subtitle="description" class="isp-window-panel">
       <template #actions>
         <GoBadge variant="warning">Pendiente</GoBadge>

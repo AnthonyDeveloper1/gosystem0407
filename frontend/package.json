@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@primevue/themes": "^4.2.5",
+    "@zxing/browser": "^0.2.0",
     "axios": "^1.7.7",
+    "html5-qrcode": "^2.3.8",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^1.5.3",
     "pinia": "^2.2.4",

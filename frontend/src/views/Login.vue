@@ -348,7 +348,7 @@ async function handleLogin() {
 }
 
 .login-brand__headline-accent {
-  background: linear-gradient(90deg, #ff007f, #ff55a8);
+  background: linear-gradient(90deg, var(--go-accent), var(--go-accent-hover));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -364,14 +364,14 @@ async function handleLogin() {
 
 /* ── Panel derecho ── */
 .login-form-panel {
-  background: #eef0f4;
+  background: var(--go-bg);
 }
 
 .login-accent-line {
   width: 2.5rem;
   height: 3px;
   border-radius: 9999px;
-  background: linear-gradient(90deg, #ff0080, #ff55a0);
+  background: linear-gradient(90deg, var(--go-primary), var(--go-primary-hover));
   margin-top: 0.875rem;
 }
 
@@ -458,8 +458,8 @@ async function handleLogin() {
 
 .login-input:focus {
   outline: none;
-  border-color: #ff0080;
-  box-shadow: 0 0 0 3px rgba(255, 0, 128, 0.08);
+  border-color: var(--go-primary);
+  box-shadow: 0 0 0 3px var(--go-primary-glow);
 }
 
 .login-input--disabled {
@@ -474,7 +474,7 @@ async function handleLogin() {
   margin-top: 0.25rem;
   font-size: 0.9375rem;
   border-radius: 0.625rem;
-  box-shadow: 0 2px 8px rgba(255, 0, 128, 0.22);
+  box-shadow: 0 2px 8px rgba(22, 119, 255, 0.22);
 }
 
 .login-submit:disabled {
@@ -523,7 +523,7 @@ async function handleLogin() {
 }
 
 .login-footer__legal a:hover {
-  color: #ff0080;
+  color: var(--go-primary);
 }
 
 .login-footer__legal span {

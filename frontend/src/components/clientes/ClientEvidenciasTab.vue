@@ -5,7 +5,9 @@ import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import EvidencePhotoPicker from '@/components/clientes/EvidencePhotoPicker.vue'
 import clientEvidenceApi, { EVIDENCE_TYPE_OPTIONS, validateImageFile } from '@/services/clientEvidence'
 import { formatDateTimeLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const props = defineProps({
   clientId: { type: [String, Number], required: true },
 })
@@ -26,7 +28,6 @@ const uploadType = ref('INSTALACION_FACHADA')
 const uploadDescription = ref('')
 const uploading = ref(false)
 const uploadError = ref('')
-const successMsg = ref('')
 
 const detailOpen = ref(false)
 const selected = ref(null)
@@ -110,7 +111,6 @@ function closeUpload() {
 
 async function submitUpload() {
   uploadError.value = ''
-  successMsg.value = ''
 
   const err = validateImageFile(uploadFile.value)
   if (err) {
@@ -135,7 +135,7 @@ async function submitUpload() {
   uploading.value = true
   try {
     const { data } = await clientEvidenceApi.upload(props.clientId, formData)
-    successMsg.value = data.message ?? 'Evidencia guardada correctamente.'
+    goToast.success(data.message ?? 'Evidencia guardada correctamente.')
     closeUpload()
     await load()
   } catch (e) {
@@ -160,11 +160,11 @@ async function removeEvidence(item) {
   if (!canDelete.value || !confirm(`¿Eliminar evidencia "${item.title}"?`)) return
   try {
     await clientEvidenceApi.remove(props.clientId, item.id)
-    successMsg.value = 'Evidencia eliminada.'
+    goToast.success('Evidencia eliminada.')
     closeDetail()
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo eliminar la evidencia.'
+    goToast.apiError(e, 'No se pudo eliminar la evidencia.')
   }
 }
 
@@ -186,9 +186,6 @@ onMounted(async () => {
       </button>
     </header>
 
-    <p v-if="successMsg" class="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2 mb-3">
-      {{ successMsg }}
-    </p>
     <p v-if="error" class="alert-error mb-3">{{ error }}</p>
 
     <div v-if="loading" class="text-center py-10 text-gray-400 text-sm">Cargando evidencias...</div>

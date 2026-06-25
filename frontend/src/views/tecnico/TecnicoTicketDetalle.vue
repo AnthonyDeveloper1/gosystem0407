@@ -7,7 +7,9 @@ import tecnicoApi from '@/services/tecnico'
 import { useAuthStore } from '@/store/auth'
 import { ticketEstadoBadge, ticketPrioridadBadge } from '@/utils/ticketDisplay'
 import { formatDateTimeLima, formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const auth = useAuthStore()
 
 const route = useRoute()
@@ -16,7 +18,6 @@ const router = useRouter()
 const ticket = ref(null)
 const loading = ref(true)
 const error = ref('')
-const success = ref('')
 const actionLoading = ref(false)
 const finalizarOpen = ref(false)
 const resolucion = ref('')
@@ -52,15 +53,14 @@ async function load() {
 async function runAction(fn, msg) {
   actionLoading.value = true
   error.value = ''
-  success.value = ''
   try {
     const { data } = await fn()
     ticket.value = data.data
-    success.value = data.message ?? msg
+    goToast.success(data.message ?? msg)
     finalizarOpen.value = false
     resolucion.value = ''
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo completar la acción.'
+    goToast.apiError(e, 'No se pudo completar la acción.')
   } finally {
     actionLoading.value = false
   }
@@ -94,7 +94,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content tecnico-module">
+  <div class="page-content tecnico-module" data-module="app">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
       <div>
         <button type="button" class="text-xs text-primary font-medium mb-1" @click="router.push('/tecnico/tickets')">
@@ -111,7 +111,6 @@ onMounted(load)
     </div>
 
     <p v-if="error" class="alert-error mb-4">{{ error }}</p>
-    <p v-if="success" class="alert-success mb-4">{{ success }}</p>
 
     <div v-if="loading" class="text-center py-12 text-gray-400">Cargando...</div>
 

@@ -22,7 +22,10 @@ export default {
   },
 
   create(payload) {
-    return api.post('/ventas/prospectos', payload)
+    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData
+    return api.post('/ventas/prospectos', payload, isFormData ? {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    } : undefined)
   },
 
   uploadEvidence(prospectId, formData) {
@@ -41,5 +44,13 @@ export default {
 
   cancelarRegistro(id) {
     return api.post(`/ventas/prospectos/${id}/cancelar-registro`)
+  },
+
+  remove(id) {
+    return api.delete(`/ventas/prospectos/${id}`)
+  },
+
+  removeBulk(ids) {
+    return api.post('/ventas/prospectos/eliminar-seleccionados', { ids })
   },
 }

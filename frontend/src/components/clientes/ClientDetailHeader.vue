@@ -51,8 +51,8 @@ const conexion = computed(() => conexionBadge(props.client))
 .client-detail-header__avatar {
   @apply w-14 h-14 rounded-full flex items-center justify-center shrink-0
          text-base font-bold text-primary;
-  background: linear-gradient(135deg, rgba(255, 0, 128, 0.12), rgba(255, 0, 128, 0.04));
-  border: 1px solid rgba(255, 0, 128, 0.15);
+  background: linear-gradient(135deg, var(--go-primary-soft), color-mix(in srgb, var(--go-primary) 8%, white));
+  border: 1px solid color-mix(in srgb, var(--go-primary) 22%, var(--go-border));
 }
 
 .client-detail-header__name {

@@ -4,7 +4,9 @@ import { useRoute } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import cutSettingsApi from '@/services/cutSettings'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 
 const loading = ref(true)
@@ -12,8 +14,6 @@ const saving = ref(false)
 const generating = ref(false)
 const testing = ref(false)
 const error = ref('')
-const success = ref('')
-const copyMsg = ref('')
 
 const scriptResult = ref(null)
 const testCommands = ref(null)
@@ -55,13 +55,12 @@ async function load() {
 async function saveConfig() {
   saving.value = true
   error.value = ''
-  success.value = ''
   try {
     const { data } = await cutSettingsApi.saveConfig({ ...form })
     applyConfig(data.data)
-    success.value = data.message ?? 'Configuración guardada.'
+    goToast.success(data.message ?? 'Configuración guardada.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo guardar.'
+    goToast.apiError(e, 'No se pudo guardar.')
   } finally {
     saving.value = false
   }
@@ -70,16 +69,15 @@ async function saveConfig() {
 async function generateScript() {
   generating.value = true
   error.value = ''
-  copyMsg.value = ''
   try {
     const { data } = await cutSettingsApi.generateScript({
       ...form,
       comentario: form.comentario_script,
     })
     scriptResult.value = data.data
-    success.value = 'Script generado. Copie o descargue el archivo .rsc'
+    goToast.success('Script generado. Copie o descargue el archivo .rsc')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo generar el script.'
+    goToast.apiError(e, 'No se pudo generar el script.')
   } finally {
     generating.value = false
   }
@@ -99,7 +97,7 @@ async function generateTestCommands() {
     })
     testCommands.value = data.data
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'IP inválida o error al generar comandos.'
+    goToast.apiError(e, 'IP inválida o error al generar comandos.')
   } finally {
     testing.value = false
   }
@@ -108,8 +106,8 @@ async function generateTestCommands() {
 async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text)
-    copyMsg.value = 'Copiado al portapapeles.'
-    setTimeout(() => { copyMsg.value = '' }, 2500)
+    goToast.success('Copiado al portapapeles.')
+    setTimeout(() => { goToast.success('') }, 2500)
   } catch {
     error.value = 'No se pudo copiar al portapapeles.'
   }
@@ -130,7 +128,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Configuración · Corte MikroTik"
       title="Script de corte MikroTik"
@@ -142,8 +140,6 @@ onMounted(load)
     </ModuleHeader>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="success" class="alert-success">{{ success }}</div>
-    <div v-if="copyMsg" class="alert-success">{{ copyMsg }}</div>
 
     <div v-if="loading" class="text-center py-10 text-gray-400 text-sm">Cargando...</div>
 

@@ -4,14 +4,15 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import billingApi from '@/services/billing'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima, formatDateTimeLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const auth = useAuthStore()
 const loading = ref(true)
 const saving = ref(false)
 const simulating = ref(false)
 const processing = ref(false)
 const error = ref('')
-const success = ref('')
 const proximoCiclo = ref(null)
 const ultimaAuto = ref(null)
 
@@ -58,14 +59,13 @@ async function save() {
   if (!auth.isAdmin) return
   saving.value = true
   error.value = ''
-  success.value = ''
   try {
     const { data } = await billingApi.saveConfig({ ...form })
     applyConfig(data.data)
-    success.value = data.message ?? 'Configuración guardada.'
+    goToast.success(data.message ?? 'Configuración guardada.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo guardar.'
+    goToast.apiError(e, 'No se pudo guardar.')
   } finally {
     saving.value = false
   }
@@ -75,14 +75,13 @@ async function restore() {
   if (!auth.isAdmin) return
   saving.value = true
   error.value = ''
-  success.value = ''
   try {
     const { data } = await billingApi.restoreConfig()
     applyConfig(data.data)
-    success.value = data.message ?? 'Valores restaurados.'
+    goToast.success(data.message ?? 'Valores restaurados.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo restaurar.'
+    goToast.apiError(e, 'No se pudo restaurar.')
   } finally {
     saving.value = false
   }
@@ -95,9 +94,9 @@ async function simulate() {
     const now = new Date()
     const { data } = await billingApi.simularCiclo({ mes: now.getMonth() + 1, anio: now.getFullYear() })
     proximoCiclo.value = data.data
-    success.value = 'Simulación del ciclo actual actualizada.'
+    goToast.success('Simulación del ciclo actual actualizada.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo simular.'
+    goToast.apiError(e, 'No se pudo simular.')
   } finally {
     simulating.value = false
   }
@@ -107,14 +106,13 @@ async function processNow() {
   if (!auth.isAdmin) return
   processing.value = true
   error.value = ''
-  success.value = ''
   try {
     const { data } = await billingApi.procesarAhora()
     const r = data.data
-    success.value = `${data.message ?? 'Proceso ejecutado.'} Creadas: ${r?.creadas ?? 0}. Omitidas: ${r?.omitidas ?? 0}.`
+    goToast.success(`${data.message ?? 'Proceso ejecutado.'} Creadas: ${r?.creadas ?? 0}. Omitidas: ${r?.omitidas ?? 0}.`)
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo procesar la facturación.'
+    goToast.apiError(e, 'No se pudo procesar la facturación.')
   } finally {
     processing.value = false
   }
@@ -127,7 +125,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader eyebrow="Facturación" title="Configuración" subtitle="Parámetros globales del ciclo prepago mensual.">
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" :disabled="loading" @click="load">Actualizar</button>
@@ -135,7 +133,6 @@ onMounted(load)
     </ModuleHeader>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="success" class="alert-success">{{ success }}</div>
 
     <div v-if="loading" class="text-center py-10 text-gray-400 text-sm">Cargando...</div>
 

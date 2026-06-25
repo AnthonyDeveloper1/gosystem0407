@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="page-content tickets-page">
+  <div class="page-content tickets-page" data-module="app">
     <ModuleHeader
       eyebrow="Soporte / Averías"
       title="Tickets de atención"

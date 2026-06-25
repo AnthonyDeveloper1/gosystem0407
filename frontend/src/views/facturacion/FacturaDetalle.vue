@@ -94,7 +94,7 @@ onMounted(loadInvoice)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader class="no-print" eyebrow="Facturación" title="Detalle de factura" :subtitle="invoice?.numero ?? ''">
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="goBack">Volver</button>

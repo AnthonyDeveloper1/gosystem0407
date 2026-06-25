@@ -101,7 +101,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content space-y-3">
+  <div class="page-content space-y-3" data-module="app">
     <ModuleHeader
       eyebrow="Ajustes"
       title="Backup DB"

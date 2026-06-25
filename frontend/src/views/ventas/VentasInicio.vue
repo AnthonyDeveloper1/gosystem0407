@@ -145,7 +145,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content ventas-module ventas-dash">
+  <div class="page-content ventas-module" data-module="ventas ventas-dash">
     <header class="ventas-dash__header">
       <div class="ventas-dash__header-text">
         <p class="ventas-dash__eyebrow">Ventas</p>

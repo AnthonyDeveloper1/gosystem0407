@@ -63,7 +63,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content clients-module-go" data-module="clients">
     <ModuleHeader
       title="Servicios del cliente"
       subtitle="Listado operativo de servicios PPPoE, planes y estado de conexión."

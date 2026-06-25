@@ -1,19 +1,21 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
-import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
+import smartoltLogo from '@/assets/smartolt-logo.png'
 import smartoltApi from '@/services/smartolt'
 import { formatDateTimeLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const loading = ref(true)
 const saving = ref(false)
 const testing = ref(false)
 const error = ref('')
-const success = ref('')
 const testMsg = ref('')
 const testError = ref('')
 
 const baseUrl = ref('')
+const hostDisplay = ref('')
 const isEnabled = ref(false)
 const apiKey = ref('')
 const apiKeyConfigured = ref(false)
@@ -30,8 +32,8 @@ const presetsJsonError = ref('')
 
 const connectionLabel = computed(() => {
   if (lastTestStatus.value === 'connected') return 'Conectado'
-  if (lastTestStatus.value === 'error') return 'Error'
-  return 'No probado'
+  if (lastTestStatus.value === 'error') return 'Desconectado'
+  return 'Sin probar'
 })
 
 const connectionTone = computed(() => {
@@ -58,10 +60,55 @@ const formattedUpdatedAt = computed(() => {
   return formatDateTimeLima(updatedAt.value)
 })
 
-const canTest = computed(() => apiKeyConfigured.value && baseUrl.value.trim())
+const canTest = computed(() => apiKeyConfigured.value && (hostDisplay.value.trim() || baseUrl.value.trim()))
+
+const technicalBaseUrlPreview = computed(() =>
+  mergeHostIntoBaseUrl(hostDisplay.value, baseUrl.value) || baseUrl.value,
+)
+
+const showSmartoltSuffix = computed(() => {
+  const h = hostDisplay.value.trim()
+  return h.length > 0 && !h.includes('.')
+})
+
+function parseBaseUrlParts(url) {
+  const trimmed = (url || '').trim()
+  if (!trimmed) return { scheme: 'https://', host: '', path: '' }
+  try {
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+    const parsed = new URL(withScheme)
+    const path = `${parsed.pathname}${parsed.search}${parsed.hash}`
+    return {
+      scheme: `${parsed.protocol}//`,
+      host: parsed.host,
+      path: path === '/' ? '' : path,
+    }
+  } catch {
+    const noProto = trimmed.replace(/^https?:\/\//i, '')
+    const slash = noProto.indexOf('/')
+    if (slash === -1) return { scheme: 'https://', host: noProto, path: '' }
+    return { scheme: 'https://', host: noProto.slice(0, slash), path: noProto.slice(slash) }
+  }
+}
+
+function hostFromBaseUrl(url) {
+  return parseBaseUrlParts(url).host
+}
+
+function mergeHostIntoBaseUrl(host, originalUrl) {
+  const h = (host || '').trim()
+  if (!h) return ''
+  const parts = parseBaseUrlParts(originalUrl)
+  return `${parts.scheme}${h}${parts.path}`
+}
+
+function syncHostToBaseUrl() {
+  baseUrl.value = mergeHostIntoBaseUrl(hostDisplay.value, baseUrl.value)
+}
 
 function applySettings(data) {
   baseUrl.value = data.base_url ?? ''
+  hostDisplay.value = hostFromBaseUrl(baseUrl.value)
   isEnabled.value = data.is_enabled ?? false
   apiKeyConfigured.value = data.api_key_configured ?? false
   apiKeyMasked.value = data.api_key_masked ?? null
@@ -107,7 +154,7 @@ async function load() {
 async function saveConfig() {
   saving.value = true
   error.value = ''
-  success.value = ''
+  syncHostToBaseUrl()
   try {
     const payload = {
       base_url: baseUrl.value.trim() || null,
@@ -121,9 +168,9 @@ async function saveConfig() {
     const { data } = await smartoltApi.saveSettings(payload)
     applySettings(data.data ?? data)
     apiKey.value = ''
-    success.value = data.message ?? 'Configuración guardada.'
+    goToast.success(data.message ?? 'Configuración guardada.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo guardar la configuración.'
+    goToast.apiError(e, 'No se pudo guardar la configuración.')
   } finally {
     saving.value = false
   }
@@ -157,6 +204,7 @@ async function testConnection() {
   testError.value = ''
   testDiagnostics.value = null
   error.value = ''
+  syncHostToBaseUrl()
   try {
     const { data } = await smartoltApi.testConnection({ test_endpoint: testEndpoint.value })
     applyTestResult(data.data ?? {})
@@ -182,111 +230,126 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content smartolt-page" data-module="smartolt">
     <ModuleHeader
       eyebrow="Configuración"
       title="SmartOLT"
-      subtitle="Conecte GO Systems con SmartOLT mediante API Key. Esta etapa solo configura y prueba la conexión."
+      subtitle="Conecte GO Systems con SmartOLT mediante API Key."
     />
 
-    <p v-if="loading" class="text-sm text-gray-500">Cargando configuración…</p>
+    <p v-if="loading" class="smartolt-loading">Cargando configuración…</p>
 
     <template v-else>
-      <p v-if="error" class="text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2 mb-4">{{ error }}</p>
-      <p v-if="success" class="text-sm text-green-700 bg-green-50 border border-green-100 rounded-xl px-3 py-2 mb-4">{{ success }}</p>
+      <p v-if="error" class="smartolt-alert smartolt-alert--error">{{ error }}</p>
 
-      <div class="grid gap-4 lg:grid-cols-2 mb-4">
-        <section class="card-compact">
-          <SectionHeaderIcon title="Estado de conexión" />
-          <div class="mt-3 space-y-3 text-sm">
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-gray-500">Estado</span>
-              <span
-                class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium"
-                :class="{
-                  'bg-green-100 text-green-800': connectionTone === 'ok',
-                  'bg-red-100 text-red-800': connectionTone === 'error',
-                  'bg-gray-100 text-gray-700': connectionTone === 'neutral',
-                }"
-              >
-                {{ connectionLabel }}
+      <section class="smartolt-card">
+        <div class="smartolt-card__grid">
+          <div class="smartolt-card__main">
+            <label class="smartolt-toggle">
+              <input v-model="isEnabled" type="checkbox" class="smartolt-toggle__input" />
+              <span class="smartolt-toggle__track" aria-hidden="true" />
+              <span class="smartolt-toggle__label">Activar integración SmartOLT</span>
+            </label>
+
+            <label class="smartolt-field">
+              <span class="smartolt-field__label">API Key</span>
+              <input
+                v-model="apiKey"
+                type="password"
+                class="input smartolt-field__input"
+                :placeholder="apiKeyConfigured ? 'Dejar vacío para mantener la clave actual' : 'Ingrese la API Key'"
+                autocomplete="new-password"
+              />
+              <span v-if="apiKeyConfigured && apiKeyMasked" class="smartolt-field__hint">
+                Clave guardada: {{ apiKeyMasked }}
               </span>
-            </div>
-            <div class="flex items-center justify-between gap-3">
-              <span class="text-gray-500">Última prueba</span>
-              <span class="text-gray-900">{{ formattedLastTestAt }}</span>
-            </div>
-            <div>
-              <span class="text-gray-500 block mb-1">Mensaje</span>
-              <p class="text-gray-800 bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 min-h-[3rem]">
-                {{ lastTestMessage || 'Aún no se ha probado la conexión.' }}
-              </p>
-            </div>
-            <p v-if="formattedUpdatedAt" class="text-xs text-gray-400">Configuración actualizada: {{ formattedUpdatedAt }}</p>
-          </div>
-        </section>
+            </label>
 
-        <section class="card-compact">
-          <SectionHeaderIcon title="Prueba de conexión" />
-          <p class="mt-3 text-sm text-gray-600">
-            Verifica la API Key y la URL base usando un método real disponible en su cuenta SmartOLT.
-          </p>
-          <p
-            v-if="showRateLimitWarning"
-            class="mt-3 text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2"
-          >
-            No usar repetidamente esta prueba porque SmartOLT limita <code>get_all_onus_details</code> a 15 llamadas por hora.
-          </p>
-          <p v-if="testMsg" class="mt-3 text-sm text-green-700 bg-green-50 border border-green-100 rounded-lg px-3 py-2">{{ testMsg }}</p>
-          <p v-if="testError" class="mt-3 text-sm text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2">{{ testError }}</p>
-          <div v-if="testDiagnostics" class="mt-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3 text-xs text-gray-700 space-y-1.5">
-            <p class="font-medium text-gray-900">Diagnóstico de prueba</p>
-            <p><span class="text-gray-500">Método usado:</span> <code>{{ testDiagnostics.test_endpoint || '—' }}</code></p>
-            <p><span class="text-gray-500">Endpoint:</span> <code>{{ testDiagnostics.endpoint || '—' }}</code></p>
-            <p><span class="text-gray-500">HTTP:</span> {{ testDiagnostics.method || 'GET' }}</p>
-            <p><span class="text-gray-500">URL llamada:</span> <code class="break-all">{{ testDiagnostics.url_called || '—' }}</code></p>
-            <p><span class="text-gray-500">Status code:</span> {{ testDiagnostics.status_code ?? '—' }}</p>
-            <p><span class="text-gray-500">Header API Key:</span> {{ testDiagnostics.auth_header || 'X-Token' }}</p>
-            <p v-if="testDiagnostics.onus_count !== null && testDiagnostics.onus_count !== undefined">
-              <span class="text-gray-500">ONUs encontradas:</span> {{ testDiagnostics.onus_count }}
-            </p>
-            <p v-if="testDiagnostics.olt_count !== null && testDiagnostics.olt_count !== undefined">
-              <span class="text-gray-500">OLTs encontradas:</span> {{ testDiagnostics.olt_count }}
-            </p>
-            <p v-if="testDiagnostics.error_message"><span class="text-gray-500">Error:</span> {{ testDiagnostics.error_message }}</p>
-            <p class="break-all"><span class="text-gray-500">Respuesta resumida:</span> {{ testDiagnostics.response_summary || '—' }}</p>
-          </div>
-          <button
-            type="button"
-            class="btn-secondary !text-xs mt-4"
-            :disabled="testing || !canTest"
-            @click="testConnection"
-          >
-            {{ testing ? 'Probando conexión…' : 'Probar conexión' }}
-          </button>
-          <p v-if="!canTest" class="mt-2 text-xs text-gray-400">Guarde URL base y API Key antes de probar.</p>
-        </section>
-      </div>
+            <div class="smartolt-field">
+              <span class="smartolt-field__label">Host</span>
+              <div class="smartolt-host-group">
+                <input
+                  v-model="hostDisplay"
+                  type="text"
+                  class="input smartolt-field__input smartolt-field__input--mono smartolt-host-group__input"
+                  placeholder="gooperu.telecomti.net"
+                />
+                <span v-if="showSmartoltSuffix" class="smartolt-host-group__suffix">.smartolt.com</span>
+              </div>
+            </div>
 
-      <section class="card-compact">
-        <SectionHeaderIcon title="Configuración API" />
-        <div class="mt-4 grid gap-4 md:grid-cols-2">
-          <label class="block text-sm md:col-span-2">
-            <span class="text-gray-700 font-medium">URL base</span>
+            <div class="smartolt-status">
+              <div class="smartolt-status__row">
+                <span class="smartolt-status__label">Estado</span>
+                <span
+                  class="smartolt-status__badge"
+                  :class="{
+                    'smartolt-status__badge--ok': connectionTone === 'ok',
+                    'smartolt-status__badge--error': connectionTone === 'error',
+                    'smartolt-status__badge--neutral': connectionTone === 'neutral',
+                  }"
+                >
+                  {{ connectionLabel }}
+                </span>
+              </div>
+              <div class="smartolt-status__row">
+                <span class="smartolt-status__label">Última prueba</span>
+                <span class="smartolt-status__value">{{ formattedLastTestAt }}</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="btn-secondary smartolt-btn-test"
+              :disabled="testing || !canTest"
+              @click="testConnection"
+            >
+              {{ testing ? 'Probando…' : 'Probar conexión' }}
+            </button>
+          </div>
+
+          <aside class="smartolt-card__aside">
+            <div class="smartolt-brand">
+              <img
+                :src="smartoltLogo"
+                alt="SmartOLT"
+                class="smartolt-brand__logo"
+                width="220"
+                height="220"
+              />
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <button
+        type="button"
+        class="btn-primary smartolt-btn-save"
+        :disabled="saving"
+        @click="saveConfig"
+      >
+        {{ saving ? 'Guardando…' : 'Aplicar' }}
+      </button>
+
+      <details class="smartolt-advanced">
+        <summary class="smartolt-advanced__summary">Opciones avanzadas</summary>
+        <div class="smartolt-advanced__body">
+          <label class="smartolt-field">
+            <span class="smartolt-field__label">URL base completa</span>
             <input
-              v-model="baseUrl"
+              :value="technicalBaseUrlPreview"
               type="text"
-              class="input mt-1 w-full"
-              placeholder="https://gooperu.telecomit.net o miisp.smartolt.com"
+              class="input smartolt-field__input smartolt-field__input--mono"
+              readonly
             />
-            <span class="text-xs text-gray-400 mt-1 block">
-              Acepta dominio personalizado o subdominio SmartOLT. No agregue <code>/api</code> al final; el sistema lo concatena una sola vez.
+            <span class="smartolt-field__hint">
+              Valor técnico enviado al servidor. El host de la vista principal conserva rutas existentes al guardar.
             </span>
           </label>
 
-          <label class="block text-sm md:col-span-2">
-            <span class="text-gray-700 font-medium">Endpoint de prueba</span>
-            <select v-model="testEndpoint" class="input mt-1 w-full">
+          <label class="smartolt-field">
+            <span class="smartolt-field__label">Endpoint de prueba</span>
+            <select v-model="testEndpoint" class="input smartolt-field__input">
               <option
                 v-for="option in testEndpointOptions"
                 :key="option.value"
@@ -297,57 +360,443 @@ onMounted(load)
             </select>
           </label>
 
-          <label class="block text-sm md:col-span-2">
-            <span class="text-gray-700 font-medium">API Key</span>
-            <input
-              v-model="apiKey"
-              type="password"
-              class="input mt-1 w-full"
-              :placeholder="apiKeyConfigured ? 'Dejar vacío para mantener la clave actual' : 'Ingrese la API Key de SmartOLT'"
-              autocomplete="new-password"
-            />
-            <span v-if="apiKeyConfigured && apiKeyMasked" class="text-xs text-gray-500 mt-1 block">
-              Clave guardada: <code>{{ apiKeyMasked }}</code>
-            </span>
-          </label>
+          <p v-if="showRateLimitWarning" class="smartolt-advanced__warn">
+            No usar repetidamente esta prueba porque SmartOLT limita
+            <code>get_all_onus_details</code> a 15 llamadas por hora.
+          </p>
 
-          <label class="flex items-center gap-2 text-sm md:col-span-2 cursor-pointer">
-            <input v-model="isEnabled" type="checkbox" class="rounded border-gray-300 text-primary accent-primary" />
-            <span>Activar integración SmartOLT</span>
-          </label>
+          <div v-if="lastTestMessage || testMsg || testError" class="smartolt-advanced__block">
+            <p class="smartolt-advanced__block-title">Mensaje técnico de prueba</p>
+            <p v-if="lastTestMessage" class="smartolt-advanced__message">{{ lastTestMessage }}</p>
+            <p v-if="testMsg" class="smartolt-advanced__message smartolt-advanced__message--ok">{{ testMsg }}</p>
+            <p v-if="testError" class="smartolt-advanced__message smartolt-advanced__message--error">{{ testError }}</p>
+          </div>
 
-          <label class="block text-sm md:col-span-2">
-            <span class="text-gray-700 font-medium">Preajustes de autorización (JSON)</span>
+          <div v-if="testDiagnostics" class="smartolt-advanced__block smartolt-advanced__diagnostics">
+            <p class="smartolt-advanced__block-title">Diagnóstico de prueba</p>
+            <p><span class="smartolt-advanced__key">Método usado:</span> <code>{{ testDiagnostics.method || 'GET' }}</code></p>
+            <p><span class="smartolt-advanced__key">Endpoint:</span> <code>{{ testDiagnostics.endpoint || testDiagnostics.test_endpoint || '—' }}</code></p>
+            <p><span class="smartolt-advanced__key">URL llamada:</span> <code class="smartolt-advanced__break">{{ testDiagnostics.url_called || '—' }}</code></p>
+            <p><span class="smartolt-advanced__key">Status code:</span> {{ testDiagnostics.status_code ?? '—' }}</p>
+            <p><span class="smartolt-advanced__key">Header API Key:</span> {{ testDiagnostics.auth_header || 'X-Token' }}</p>
+            <p v-if="testDiagnostics.onus_count !== null && testDiagnostics.onus_count !== undefined">
+              <span class="smartolt-advanced__key">ONUs encontradas:</span> {{ testDiagnostics.onus_count }}
+            </p>
+            <p v-if="testDiagnostics.olt_count !== null && testDiagnostics.olt_count !== undefined">
+              <span class="smartolt-advanced__key">OLTs encontradas:</span> {{ testDiagnostics.olt_count }}
+            </p>
+            <p v-if="testDiagnostics.error_message">
+              <span class="smartolt-advanced__key">Error:</span> {{ testDiagnostics.error_message }}
+            </p>
+            <p class="smartolt-advanced__break">
+              <span class="smartolt-advanced__key">Respuesta resumida:</span> {{ testDiagnostics.response_summary || '—' }}
+            </p>
+          </div>
+
+          <label class="smartolt-field">
+            <span class="smartolt-field__label">Preajustes de autorización (JSON)</span>
             <textarea
               v-model="authorizationPresetsJson"
               rows="10"
-              class="input mt-1 w-full font-mono text-xs"
+              class="input smartolt-field__input smartolt-field__textarea"
               spellcheck="false"
             />
-            <span class="text-xs text-gray-400 mt-1 block">
-              SmartOLT no expone en esta instancia un endpoint público para listar preajustes. Configure aquí los mismos valores del preajuste en SmartOLT.
+            <span class="smartolt-field__hint">
+              SmartOLT no expone en esta instancia un endpoint público para listar preajustes.
+              Configure aquí los mismos valores del preajuste en SmartOLT.
             </span>
-            <span class="text-xs text-gray-400 mt-1 block">
-              Campos requeridos por preajuste: <code>id</code>, <code>name</code>, <code>olt_id</code>, <code>vlan</code>, <code>zone</code>, <code>onu_mode</code>.
+            <span class="smartolt-field__hint">
+              Campos requeridos por preajuste:
+              <code>id</code>, <code>name</code>, <code>olt_id</code>, <code>vlan</code>, <code>zone</code>, <code>onu_mode</code>.
             </span>
-            <p v-if="presetsJsonError" class="text-xs text-red-700 mt-2">{{ presetsJsonError }}</p>
+            <p v-if="presetsJsonError" class="smartolt-field__hint smartolt-field__hint--error">{{ presetsJsonError }}</p>
           </label>
-        </div>
 
-        <div class="mt-5 flex flex-wrap gap-2">
-          <button type="button" class="btn-primary !text-xs" :disabled="saving" @click="saveConfig">
-            {{ saving ? 'Guardando…' : 'Guardar configuración' }}
-          </button>
-          <button
-            type="button"
-            class="btn-secondary !text-xs"
-            :disabled="testing || !canTest"
-            @click="testConnection"
-          >
-            {{ testing ? 'Probando…' : 'Probar conexión' }}
-          </button>
+          <p v-if="formattedUpdatedAt" class="smartolt-field__hint smartolt-field__hint--muted">
+            Configuración actualizada: {{ formattedUpdatedAt }}
+          </p>
         </div>
-      </section>
+      </details>
     </template>
   </div>
 </template>
+
+<style scoped>
+.smartolt-page {
+  --smartolt-primary: var(--go-primary, #1677ff);
+  --smartolt-primary-soft: var(--go-primary-soft, #e8f1ff);
+  --smartolt-border: color-mix(in srgb, var(--smartolt-primary) 12%, #e2e8f0);
+  --smartolt-shadow: 0 4px 24px color-mix(in srgb, var(--smartolt-primary) 8%, transparent);
+}
+
+.smartolt-loading {
+  font-size: 0.875rem;
+  color: #6b7280;
+}
+
+.smartolt-alert {
+  margin-bottom: 1rem;
+  padding: 0.55rem 0.85rem;
+  font-size: 0.8125rem;
+  border-radius: 0.75rem;
+  border: 1px solid transparent;
+}
+
+.smartolt-alert--error {
+  color: #991b1b;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+.smartolt-alert--ok {
+  color: #166534;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.smartolt-card {
+  background: #fff;
+  border: 1px solid var(--smartolt-border);
+  border-radius: 1rem;
+  box-shadow: var(--smartolt-shadow);
+  overflow: hidden;
+}
+
+.smartolt-card__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 1.5rem;
+  padding: 1.35rem 1.5rem;
+}
+
+.smartolt-card__main {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.smartolt-card__aside {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+}
+
+.smartolt-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0.75rem 1rem;
+}
+
+.smartolt-brand__logo {
+  width: min(100%, 11rem);
+  height: auto;
+  object-fit: contain;
+}
+
+.smartolt-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.smartolt-toggle__input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.smartolt-toggle__track {
+  position: relative;
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background 0.2s ease;
+}
+
+.smartolt-toggle__track::after {
+  content: '';
+  position: absolute;
+  top: 0.15rem;
+  left: 0.15rem;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 18%);
+  transition: transform 0.2s ease;
+}
+
+.smartolt-toggle__input:checked + .smartolt-toggle__track {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--smartolt-primary) 90%, white), var(--smartolt-primary));
+}
+
+.smartolt-toggle__input:checked + .smartolt-toggle__track::after {
+  transform: translateX(1.1rem);
+}
+
+.smartolt-toggle__input:focus-visible + .smartolt-toggle__track {
+  outline: 2px solid color-mix(in srgb, var(--smartolt-primary) 45%, white);
+  outline-offset: 2px;
+}
+
+.smartolt-toggle__label {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.smartolt-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.55rem;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+}
+
+.smartolt-status__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.smartolt-status__label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.smartolt-status__value {
+  font-size: 0.75rem;
+  color: #334155;
+}
+
+.smartolt-status__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.smartolt-status__badge--ok {
+  color: #166534;
+  background: #dcfce7;
+}
+
+.smartolt-status__badge--error {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.smartolt-status__badge--neutral {
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.smartolt-field {
+  display: block;
+}
+
+.smartolt-field__label {
+  display: block;
+  margin-bottom: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #334155;
+}
+
+.smartolt-field__input {
+  width: 100%;
+}
+
+.smartolt-field__input--mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.smartolt-field__textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.75rem;
+  resize: vertical;
+}
+
+.smartolt-field__hint {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.75rem;
+  color: #64748b;
+}
+
+.smartolt-field__hint--muted {
+  color: #94a3b8;
+}
+
+.smartolt-field__hint--error {
+  color: #b91c1c;
+}
+
+.smartolt-host-group {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.smartolt-host-group__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.smartolt-host-group:has(.smartolt-host-group__suffix) .smartolt-host-group__input {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.smartolt-host-group__suffix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.65rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #64748b;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-left: 0;
+  border-radius: 0 var(--go-radius-sm, 0.375rem) var(--go-radius-sm, 0.375rem) 0;
+  white-space: nowrap;
+}
+
+.smartolt-btn-test {
+  align-self: flex-start;
+  font-size: 0.8125rem !important;
+  padding: 0.5rem 1rem !important;
+}
+
+.smartolt-btn-save {
+  width: 100%;
+  margin-top: 0.85rem;
+  font-size: 0.875rem !important;
+  padding: 0.6rem 1rem !important;
+}
+
+.smartolt-advanced {
+  margin-top: 1rem;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.85rem;
+  background: #f8fafc;
+  overflow: hidden;
+}
+
+.smartolt-advanced__summary {
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #475569;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.smartolt-advanced__summary::-webkit-details-marker {
+  display: none;
+}
+
+.smartolt-advanced__summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 0.45rem;
+  transition: transform 0.15s ease;
+}
+
+.smartolt-advanced[open] .smartolt-advanced__summary::before {
+  transform: rotate(90deg);
+}
+
+.smartolt-advanced__body {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 0 1rem 1rem;
+  border-top: 1px solid #e2e8f0;
+}
+
+.smartolt-advanced__warn {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  font-size: 0.75rem;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 0.55rem;
+}
+
+.smartolt-advanced__block {
+  padding: 0.7rem 0.8rem;
+  border-radius: 0.55rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  font-size: 0.75rem;
+  color: #334155;
+}
+
+.smartolt-advanced__block-title {
+  margin: 0 0 0.45rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.smartolt-advanced__message {
+  margin: 0.25rem 0 0;
+  line-height: 1.45;
+}
+
+.smartolt-advanced__message--ok {
+  color: #166534;
+}
+
+.smartolt-advanced__message--error {
+  color: #991b1b;
+}
+
+.smartolt-advanced__diagnostics p {
+  margin: 0.2rem 0;
+  line-height: 1.45;
+}
+
+.smartolt-advanced__key {
+  color: #64748b;
+}
+
+.smartolt-advanced__break {
+  word-break: break-all;
+}
+
+@media (max-width: 900px) {
+  .smartolt-card__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .smartolt-card__aside {
+    order: -1;
+    padding-bottom: 0;
+  }
+
+  .smartolt-brand__logo {
+    width: min(100%, 9rem);
+  }
+}
+</style>

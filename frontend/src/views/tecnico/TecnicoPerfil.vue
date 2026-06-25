@@ -6,7 +6,9 @@ import tecnicoApi from '@/services/tecnico'
 import profileApi from '@/services/profile'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const auth = useAuthStore()
 
 const loading = ref(true)
@@ -25,7 +27,6 @@ const avatarMsg = ref('')
 const instalacionesHistorial = ref([])
 const ticketStats = ref(null)
 const profileSaving = ref(false)
-const profileMsg = ref('')
 const profileErr = ref('')
 const profileFieldErrors = ref({})
 
@@ -35,7 +36,6 @@ const passwordForm = ref({
   password_confirmation: '',
 })
 const passwordSaving = ref(false)
-const passwordMsg = ref('')
 const passwordErr = ref('')
 const passwordFieldErrors = ref({})
 const showCurrentPassword = ref(false)
@@ -91,7 +91,6 @@ async function loadProfile() {
 
 async function saveProfile() {
   profileSaving.value = true
-  profileMsg.value = ''
   profileErr.value = ''
   profileFieldErrors.value = {}
   try {
@@ -107,10 +106,10 @@ async function saveProfile() {
       ...profileStats.value,
       user: { ...(profileStats.value?.user ?? {}), ...data.user },
     }
-    profileMsg.value = data.message ?? 'Perfil actualizado correctamente.'
+    goToast.success(data.message ?? 'Perfil actualizado correctamente.')
   } catch (e) {
     profileFieldErrors.value = extractFieldErrors(e)
-    profileErr.value = e.response?.data?.message ?? 'No se pudo guardar el perfil.'
+    goToast.apiError(e, 'No se pudo guardar el perfil.')
   } finally {
     profileSaving.value = false
   }
@@ -118,7 +117,6 @@ async function saveProfile() {
 
 async function savePassword() {
   passwordSaving.value = true
-  passwordMsg.value = ''
   passwordErr.value = ''
   passwordFieldErrors.value = {}
   try {
@@ -127,7 +125,7 @@ async function savePassword() {
       password: passwordForm.value.password,
       password_confirmation: passwordForm.value.password_confirmation,
     })
-    passwordMsg.value = data.message ?? 'Contraseña actualizada correctamente.'
+    goToast.success(data.message ?? 'Contraseña actualizada correctamente.')
     passwordForm.value = {
       current_password: '',
       password: '',
@@ -135,7 +133,7 @@ async function savePassword() {
     }
   } catch (e) {
     passwordFieldErrors.value = extractFieldErrors(e, 'current_password')
-    passwordErr.value = e.response?.data?.message ?? 'No se pudo cambiar la contraseña.'
+    goToast.apiError(e, 'No se pudo cambiar la contraseña.')
   } finally {
     passwordSaving.value = false
   }
@@ -176,7 +174,7 @@ onMounted(loadProfile)
 </script>
 
 <template>
-  <div class="page-content tecnico-module">
+  <div class="page-content tecnico-module" data-module="app">
     <ModuleHeader
       eyebrow="Portal técnico"
       title="Mi perfil"
@@ -269,8 +267,6 @@ onMounted(loadProfile)
           <p class="tecnico-perfil__panel-desc">
             Actualiza tu nombre y correo. El DNI es tu usuario de acceso al portal.
           </p>
-
-          <p v-if="profileMsg" class="alert-success mb-4">{{ profileMsg }}</p>
           <p v-if="profileErr" class="alert-error mb-4">{{ profileErr }}</p>
 
           <form class="tecnico-perfil__form" @submit.prevent="saveProfile">
@@ -321,8 +317,6 @@ onMounted(loadProfile)
           <p class="tecnico-perfil__panel-desc">
             Usa una contraseña segura de al menos 8 caracteres. No la compartas con nadie.
           </p>
-
-          <p v-if="passwordMsg" class="alert-success mb-4">{{ passwordMsg }}</p>
           <p v-if="passwordErr" class="alert-error mb-4">{{ passwordErr }}</p>
 
           <form class="tecnico-perfil__form" @submit.prevent="savePassword">

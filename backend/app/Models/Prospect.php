@@ -27,9 +27,13 @@ class Prospect extends Model
         'nombres',
         'apellidos',
         'celular',
+        'celular_adicional_1',
+        'celular_adicional_2',
         'direccion',
         'referencia',
         'zona',
+        'fecha_tentativa_instalacion',
+        'turno_tentativo_instalacion',
         'latitud',
         'longitud',
         'pppoe_plan_id',
@@ -46,9 +50,10 @@ class Prospect extends Model
     protected function casts(): array
     {
         return [
-            'latitud'      => 'decimal:7',
-            'longitud'     => 'decimal:7',
-            'reviewed_at'   => 'datetime',
+            'latitud'                      => 'decimal:7',
+            'longitud'                     => 'decimal:7',
+            'fecha_tentativa_instalacion'  => 'date',
+            'reviewed_at'                  => 'datetime',
             'converted_at'  => 'datetime',
         ];
     }

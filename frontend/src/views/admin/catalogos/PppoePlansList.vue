@@ -5,11 +5,12 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import IconBtn from '@/components/ui/IconBtn.vue'
 import pppoePlansApi from '@/services/pppoePlans'
 import { formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const router = useRouter()
 const plans = ref([])
 const loading = ref(true)
-const msg = ref('')
 const error = ref('')
 
 const tecnologiaLabel = { pppoe: 'PPPoE', simple_queue: 'Simple Queue' }
@@ -38,10 +39,10 @@ async function toggleEstado(plan) {
   const nuevo = plan.estado === 'activo' ? 'inactivo' : 'activo'
   try {
     await pppoePlansApi.update(plan.id, { estado: nuevo })
-    msg.value = `Plan ${nuevo === 'activo' ? 'activado' : 'desactivado'}.`
+    goToast.success(`Plan ${nuevo === 'activo' ? 'activado' : 'desactivado'}.`)
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error al actualizar.'
+    goToast.apiError(e, 'Error al actualizar.')
   }
 }
 
@@ -49,10 +50,10 @@ async function removePlan(plan) {
   if (!confirm(`¿Eliminar el plan "${plan.nombre}"?`)) return
   try {
     await pppoePlansApi.remove(plan.id)
-    msg.value = 'Plan eliminado.'
+    goToast.success('Plan eliminado.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error al eliminar.'
+    goToast.apiError(e, 'Error al eliminar.')
   }
 }
 
@@ -60,7 +61,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Catálogos · Planes comerciales"
       title="Planes PPPoE"
@@ -71,8 +72,6 @@ onMounted(load)
         <button type="button" class="btn-primary !py-2 !px-4 !text-sm" @click="router.push('/configuracion/routers/catalogos/planes/nuevo')">Nuevo plan</button>
       </template>
     </ModuleHeader>
-
-    <div v-if="msg" class="alert-success">{{ msg }}</div>
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div v-if="loading" class="card-compact text-center py-8 text-gray-400 text-sm">Cargando planes...</div>

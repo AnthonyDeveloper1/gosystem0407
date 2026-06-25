@@ -36,7 +36,7 @@ function iconPath(name) {
   <RouterLink
     v-if="section.to && !section.children?.length"
     :to="section.to"
-    :class="['isp-menu-item', isActive(section.to) && 'isp-menu-item--active']"
+    :class="['isp-menu-item', isSectionActive(section) && 'isp-menu-item--active']"
     @click="emit('navigate')"
   >
     <svg class="isp-menu-item__icon" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -101,7 +101,8 @@ function iconPath(name) {
 
 .isp-menu-item--active {
   color: #fff;
-  background: rgba(255, 255, 255, 0.1);
+  background: color-mix(in srgb, var(--go-primary) 22%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(22, 119, 255, 0.2);
 }
 
 .isp-menu-item--active::before {
@@ -112,7 +113,7 @@ function iconPath(name) {
   bottom: 0.35rem;
   width: 3px;
   border-radius: 0 3px 3px 0;
-  background: var(--isp-accent);
+  background: linear-gradient(180deg, var(--go-cyan) 0%, var(--go-primary) 100%);
 }
 
 .isp-menu-item__icon {
@@ -123,7 +124,7 @@ function iconPath(name) {
 }
 
 .isp-menu-item--active .isp-menu-item__icon {
-  color: var(--isp-primary);
+  color: var(--go-cyan);
 }
 
 .isp-menu-item__label {
@@ -136,14 +137,15 @@ function iconPath(name) {
   min-width: 1.15rem;
   height: 1.15rem;
   padding: 0 0.25rem;
-  border-radius: 0.25rem;
-  background: var(--isp-accent);
+  border-radius: 999px;
+  background: var(--go-accent);
   color: #fff;
   font-size: 0.625rem;
-  font-weight: 700;
+  font-weight: 800;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-shadow: 0 1px 4px rgba(255, 43, 133, 0.35);
 }
 
 .isp-menu-item__chevron {

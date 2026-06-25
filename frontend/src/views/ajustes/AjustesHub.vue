@@ -3,93 +3,85 @@ import { computed } from 'vue'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import SettingsModuleCard from '@/components/ajustes/SettingsModuleCard.vue'
 import { useAuthStore } from '@/store/auth'
+import { GENERAL_HUB_SECTIONS, filterGeneralHub } from '@/lib/menu'
 
 const auth = useAuthStore()
 
-const modules = computed(() => {
-  const items = []
-  if (auth.hasRole(['admin', 'supervisor'])) {
-    items.push({
-      title: 'Facturación maestro',
-      description: 'Configuración central de ciclos, reglas y parámetros de facturación.',
-      to: '/ajustes/facturacion-maestro',
-      icon: 'billing',
-    })
-  }
-  if (auth.hasRole(['admin', 'supervisor'])) {
-    items.push({
-      title: 'Metas de ventas',
-      description: 'Metas comerciales, pagos estimados y periodo de evaluación de vendedoras.',
-      to: '/ajustes/metas-ventas',
-      icon: 'target',
-    })
-  }
-  if (auth.hasRole(['admin', 'supervisor'])) {
-    items.push({
-      title: 'Plantillas WhatsApp',
-      description: 'Mensajes automáticos para instalaciones, tickets, facturación y más.',
-      to: '/ajustes/plantillas-whatsapp',
-      icon: 'whatsapp',
-    })
-  }
-  if (auth.isAdmin) {
-    items.push({
-      title: 'Personalización',
-      description: 'Mini portada del sidebar y apariencia visual global del sistema.',
-      to: '/ajustes/personalizacion',
-      icon: 'appearance',
-    })
-    items.push({
-      title: 'Backup DB',
-      description: 'Respaldo, descarga y administración de copias de base de datos.',
-      to: '/ajustes/backup',
-      icon: 'database',
-    })
-    items.push({
-      title: 'Tokens / APIs externas',
-      description: 'Credenciales, tokens y conexiones con servicios externos.',
-      to: '/ajustes/tokens-apis',
-      icon: 'key',
-    })
-  }
-  return items
-})
+const sections = computed(() => filterGeneralHub(GENERAL_HUB_SECTIONS, auth))
+const hasModules = computed(() => sections.value.some((s) => s.items.length > 0))
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content go-settings-hub" data-module="settings">
     <ModuleHeader
-      eyebrow="Administración"
-      title="Ajustes"
-      subtitle="Centro de configuración avanzada del sistema."
+      title="General"
+      subtitle="Configuración general del sistema GO Systems"
     />
 
-    <div v-if="!modules.length" class="card-compact text-center py-10 text-sm text-gray-500">
-      No tiene permisos para acceder a los módulos de ajustes.
+    <div v-if="!hasModules" class="general-hub-empty">
+      No tiene permisos para acceder a los módulos de configuración.
     </div>
 
-    <div v-else class="settings-modules-grid">
-      <SettingsModuleCard
-        v-for="mod in modules"
-        :key="mod.to"
-        :title="mod.title"
-        :description="mod.description"
-        :to="mod.to"
-        :icon="mod.icon"
-      />
+    <div v-else class="general-hub">
+      <section
+        v-for="section in sections"
+        :key="section.id"
+        class="general-hub__section"
+      >
+        <h2 class="general-hub__section-title">{{ section.label }}</h2>
+        <div class="settings-modules-grid">
+          <SettingsModuleCard
+            v-for="item in section.items"
+            :key="item.to + item.title"
+            :title="item.title"
+            :description="item.description"
+            :to="item.to"
+            :icon="item.icon"
+          />
+        </div>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
+.general-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  padding: 1rem;
+  background: var(--go-surface);
+  border: 1px solid var(--go-border);
+  border-top: 0;
+  border-radius: 0 0 var(--go-radius) var(--go-radius);
+}
+
+.general-hub__section-title {
+  margin: 0 0 0.75rem;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--go-primary-deep);
+}
+
+.general-hub__section + .general-hub__section {
+  padding-top: 0.25rem;
+  border-top: 1px solid var(--go-border);
+}
+
 .settings-modules-grid {
   @apply grid gap-4;
   grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
 }
 
-@media (min-width: 1024px) {
-  .settings-modules-grid {
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  }
+.general-hub-empty {
+  padding: 2.5rem 1rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--go-text-muted);
+  background: var(--go-surface);
+  border: 1px solid var(--go-border);
+  border-top: 0;
 }
 </style>

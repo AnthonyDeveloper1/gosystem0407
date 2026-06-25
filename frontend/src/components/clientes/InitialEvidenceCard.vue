@@ -25,6 +25,7 @@ defineEmits(['update:modelValue'])
       :show-gd-hint="!compact"
       :gd-available="gdAvailable"
       :compact="compact"
+      stacked
       @update:model-value="$emit('update:modelValue', $event)"
     />
   </div>
@@ -36,6 +37,8 @@ defineEmits(['update:modelValue'])
   border-radius: 10px;
   background: #fafafa;
   padding: 12px 14px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .initial-evidence-card__title {
@@ -43,13 +46,16 @@ defineEmits(['update:modelValue'])
   font-weight: 600;
   color: #111827;
   margin: 0 0 4px;
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 .initial-evidence-card__help {
   font-size: 11px;
   color: #6b7280;
   margin: 0 0 10px;
-  line-height: 1.4;
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 .initial-evidence-card--compact {

@@ -122,7 +122,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Portal técnico"
       :title="detail?.cliente?.nombre ?? 'Detalle de instalación'"

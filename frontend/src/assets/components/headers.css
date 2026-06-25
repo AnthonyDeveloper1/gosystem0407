@@ -1,0 +1,167 @@
+/**
+ * GO Systems — cabeceras de módulo unificadas (variantes por data-module)
+ */
+
+/* ── Default / app ── */
+.page-content[data-module="app"] > .module-header,
+.page-content[data-module="app"] > .isp-window__header,
+.module-header--default {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: auto;
+  margin-bottom: 0.75rem;
+  padding: 0.875rem 1rem;
+  background: var(--go-surface);
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-lg);
+  box-shadow: var(--tech-shadow-panel);
+}
+
+.page-content[data-module="app"] .module-header__eyebrow,
+.module-header--default .module-header__eyebrow {
+  display: block;
+  margin: 0 0 0.15rem;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--go-primary);
+}
+
+.page-content[data-module="app"] .module-header__title,
+.page-content[data-module="app"] .isp-window__title,
+.module-header--default .module-header__title,
+.module-header--default .isp-window__title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--go-text);
+  letter-spacing: -0.02em;
+}
+
+.page-content[data-module="app"] .module-header__subtitle,
+.module-header--default .module-header__subtitle {
+  display: block;
+  margin: 0.2rem 0 0;
+  font-size: var(--fs-sm);
+  color: var(--go-text-muted);
+  line-height: 1.35;
+}
+
+.page-content[data-module="app"] .isp-window__controls,
+.module-header--default .isp-window__controls {
+  display: none;
+}
+
+/* ── Ventas ── */
+.page-content[data-module="ventas"] > .module-header,
+.page-content[data-module="ventas"] > .isp-window__header,
+.ventas-module > .module-header,
+.ventas-module > .isp-window__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: auto;
+  margin-bottom: 0.75rem;
+  padding: 0.875rem 1rem;
+  background: var(--go-surface);
+  border: 1px solid var(--go-border);
+  border-radius: var(--go-radius-lg);
+  box-shadow: var(--tech-shadow-panel);
+}
+
+.page-content[data-module="ventas"] .module-header__eyebrow,
+.ventas-module .module-header__eyebrow {
+  display: block;
+  margin: 0 0 0.15rem;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--go-primary);
+}
+
+.page-content[data-module="ventas"] .module-header__title,
+.page-content[data-module="ventas"] .isp-window__title,
+.ventas-module .module-header__title,
+.ventas-module .isp-window__title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--go-text);
+}
+
+.page-content[data-module="ventas"] .module-header__subtitle,
+.ventas-module .module-header__subtitle {
+  display: block;
+  margin: 0.2rem 0 0;
+  font-size: var(--fs-sm);
+  color: var(--go-text-muted);
+}
+
+.page-content[data-module="ventas"] .isp-window__controls,
+.ventas-module .isp-window__controls {
+  display: none;
+}
+
+/* ── Tech / NOC ── */
+.page-content[data-module="tech"] > .module-header,
+.page-content[data-module="tech"] > .isp-window__header,
+.tech-module > .module-header,
+.tech-module > .isp-window__header,
+.module-header--noc {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: auto;
+  margin-bottom: 0.75rem;
+  padding: 0.875rem 1rem;
+  background: linear-gradient(135deg, var(--go-primary-deep) 0%, #0a2d6b 100%);
+  border: 1px solid var(--go-primary-deep);
+  border-radius: var(--go-radius-lg);
+  box-shadow: 0 4px 14px rgba(15, 61, 145, 0.28);
+}
+
+.page-content[data-module="tech"] .module-header__eyebrow,
+.tech-module .module-header__eyebrow,
+.module-header--noc .module-header__eyebrow {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.page-content[data-module="tech"] .module-header__title,
+.page-content[data-module="tech"] .isp-window__title,
+.tech-module .module-header__title,
+.tech-module .isp-window__title,
+.module-header--noc .module-header__title,
+.module-header--noc .isp-window__title {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+.page-content[data-module="tech"] .module-header__subtitle,
+.tech-module .module-header__subtitle,
+.module-header--noc .module-header__subtitle {
+  display: block;
+  margin: 0.2rem 0 0;
+  font-size: var(--fs-sm);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.page-content[data-module="tech"] .isp-window__controls,
+.tech-module .isp-window__controls,
+.module-header--noc .isp-window__controls {
+  display: none;
+}

@@ -5,7 +5,9 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import IconBtn from '@/components/ui/IconBtn.vue'
 import ipPoolsApi from '@/services/ipPools'
 import { formatDateTimeLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 const poolId = route.params.id
@@ -15,7 +17,6 @@ const addresses = ref([])
 const pagination = ref({ current_page: 1, last_page: 1, total: 0 })
 const loading = ref(true)
 const filter = ref('')
-const msg = ref('')
 const error = ref('')
 const editingNotes = ref(null)
 const notesDraft = ref('')
@@ -65,22 +66,22 @@ async function loadAddresses(page = 1) {
 async function reservar(addr) {
   try {
     await ipPoolsApi.reservar(addr.id)
-    msg.value = `IP ${addr.ip} reservada.`
+    goToast.success(`IP ${addr.ip} reservada.`)
     await loadAddresses(pagination.value.current_page)
     await loadPool()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error.'
+    goToast.apiError(e, 'Error.')
   }
 }
 
 async function liberar(addr) {
   try {
     await ipPoolsApi.liberar(addr.id)
-    msg.value = `IP ${addr.ip} liberada.`
+    goToast.success(`IP ${addr.ip} liberada.`)
     await loadAddresses(pagination.value.current_page)
     await loadPool()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error.'
+    goToast.apiError(e, 'Error.')
   }
 }
 
@@ -93,12 +94,12 @@ async function confirmOcupar() {
   if (!ocuparModal.value) return
   try {
     await ipPoolsApi.ocupar(ocuparModal.value.id, ocuparForm.value)
-    msg.value = `IP ${ocuparModal.value.ip} marcada como ocupada.`
+    goToast.success(`IP ${ocuparModal.value.ip} marcada como ocupada.`)
     ocuparModal.value = null
     await loadAddresses(pagination.value.current_page)
     await loadPool()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error.'
+    goToast.apiError(e, 'Error.')
   }
 }
 
@@ -111,10 +112,10 @@ async function saveNotes(addr) {
   try {
     await ipPoolsApi.updateAddress(addr.id, { notas: notesDraft.value })
     editingNotes.value = null
-    msg.value = 'Notas actualizadas.'
+    goToast.success('Notas actualizadas.')
     await loadAddresses(pagination.value.current_page)
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error.'
+    goToast.apiError(e, 'Error.')
   }
 }
 
@@ -127,7 +128,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       :eyebrow="`IP Pools · ${pool?.nombre ?? '...'}`"
       title="IPs de la pool"
@@ -144,8 +145,6 @@ onMounted(async () => {
       <div class="stat-card"><p class="text-lg font-bold text-red-600">{{ pool.ocupadas }}</p><p class="text-[11px] text-gray-500">Ocup.</p></div>
       <div class="stat-card"><p class="text-lg font-bold text-amber-600">{{ pool.reservadas }}</p><p class="text-[11px] text-gray-500">Res.</p></div>
     </div>
-
-    <div v-if="msg" class="alert-success">{{ msg }}</div>
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div class="filters-row">

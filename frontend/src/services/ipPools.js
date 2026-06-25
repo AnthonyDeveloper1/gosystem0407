@@ -1,8 +1,12 @@
 import api from './api'
 
 export default {
-  list() {
-    return api.get('/ip-pools')
+  list(params = {}) {
+    return api.get('/ip-pools', { params })
+  },
+
+  available() {
+    return api.get('/ip-pools/available')
   },
 
   get(id) {

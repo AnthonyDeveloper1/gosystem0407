@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import smartoltPortal from '@/services/smartoltPortal'
@@ -27,6 +27,9 @@ const pendingRefreshing = ref(false)
 const pendingInfo = ref('')
 const pendingError = ref('')
 const pendingLoaded = ref(false)
+
+const PENDING_POLL_MS = 120_000
+let pendingPollTimer = null
 
 const detailModal = ref(null)
 const pendingDetailModal = ref(null)
@@ -79,13 +82,13 @@ const summaryCards = computed(() => {
       title: 'Esperando autorización',
       value: s.waiting_authorization ?? 0,
       sub: `GPON: ${s.gpon_waiting ?? s.waiting_authorization ?? 0}`,
-      tone: 'amber',
+      tone: 'blue',
     },
     {
       key: 'online',
       title: 'Online',
       value: s.online ?? 0,
-      sub: `Autorizados: ${s.total_authorized ?? s.total_configured ?? 0} · Sin lectura: ${s.online_without_reading ?? 0}`,
+      sub: `Total autorizados: ${s.total_authorized ?? s.total_configured ?? 0}`,
       tone: 'green',
     },
     {
@@ -93,11 +96,11 @@ const summaryCards = computed(() => {
       title: 'Total offline',
       value: s.offline ?? 0,
       sub: offlineSub,
-      tone: 'red',
+      tone: 'dark',
     },
     {
       key: 'signal',
-      title: 'Baja señal',
+      title: 'Low signals',
       value: s.low_signal ?? 0,
       sub: `Warning: ${s.warning_signal ?? 0} / Critical: ${s.critical_signal ?? 0}`,
       tone: 'orange',
@@ -216,6 +219,7 @@ function applyDashboard(data) {
 function applyPendingPayload(data) {
   if (!data) return
   unauthorized.value = data
+  pendingLoaded.value = true
   if (summary.value) {
     summary.value = {
       ...summary.value,
@@ -225,24 +229,44 @@ function applyPendingPayload(data) {
   }
 }
 
-async function loadPendingOnus({ force = false } = {}) {
+function stopPendingPoll() {
+  if (pendingPollTimer) {
+    clearInterval(pendingPollTimer)
+    pendingPollTimer = null
+  }
+}
+
+function startPendingPoll() {
+  stopPendingPoll()
+  pendingPollTimer = setInterval(() => {
+    if (activeTab.value === 'no_configuradas' && !pendingRefreshing.value && !pendingLoading.value) {
+      loadPendingOnus({ force: true, silent: true })
+    }
+  }, PENDING_POLL_MS)
+}
+
+async function loadPendingOnus({ force = false, silent = false } = {}) {
   if (force && (pendingRefreshing.value || !canRefreshPending.value)) return
   if (force) pendingRefreshing.value = true
   else pendingLoading.value = true
   pendingError.value = ''
-  if (!force) pendingInfo.value = ''
+  if (!force && !silent) pendingInfo.value = ''
   try {
     const res = await smartoltPortal.getPendingOnus({ force })
     applyPendingPayload(res.data?.data)
     pendingLoaded.value = true
 
     const payload = res.data?.data
-    if (payload?.notice) {
+    if (silent) {
+      // Sin banner en refrescos automáticos en segundo plano.
+    } else if (payload?.notice) {
       pendingInfo.value = payload.notice
     } else if (force && payload?.source === 'live') {
       pendingInfo.value = `ONUs pendientes actualizadas desde SmartOLT en vivo (${payload.total ?? 0} registros).`
     } else if (!payload?.items?.length && payload?.message) {
       pendingInfo.value = payload.message
+    } else if (force) {
+      pendingInfo.value = ''
     }
   } catch (e) {
     const message = e.response?.data?.message ?? 'No se pudieron cargar las ONUs pendientes.'
@@ -456,16 +480,28 @@ function goToSettings() {
 }
 
 watch(activeTab, (tab) => {
-  if (tab === 'no_configuradas' && !pendingLoaded.value) {
-    loadPendingOnus()
+  if (tab === 'no_configuradas') {
+    if (!pendingRefreshing.value && !pendingLoading.value) {
+      loadPendingOnus({ force: true, silent: pendingLoaded.value })
+    }
+    startPendingPoll()
+    return
   }
+  stopPendingPoll()
 })
 
-onMounted(() => loadAll())
+onMounted(async () => {
+  await loadAll()
+  await loadPendingOnus({ force: true, silent: true })
+})
+
+onUnmounted(() => {
+  stopPendingPoll()
+})
 </script>
 
 <template>
-  <div class="page-content sol-panel">
+  <div class="page-content sol-panel" data-module="app">
     <ModuleHeader
       eyebrow="Gestión de Red"
       title="SmartOLT"
@@ -486,39 +522,40 @@ onMounted(() => loadAll())
     <p v-if="loading" class="text-sm text-gray-500 mb-4">Cargando panel SmartOLT…</p>
     <p v-if="error" class="text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-2 mb-4">{{ error }}</p>
     <p
-      v-if="info"
-      class="text-sm rounded-xl px-3 py-2 mb-4 border"
-      :class="infoIsWarning
-        ? 'text-amber-800 bg-amber-50 border-amber-100'
-        : 'text-green-700 bg-green-50 border-green-100'"
+      v-if="info && !infoIsWarning"
+      class="text-sm rounded-xl px-3 py-2 mb-4 border text-green-700 bg-green-50 border-green-100"
     >
       {{ info }}
     </p>
 
-    <div class="text-xs border rounded-lg px-3 py-2 mb-4 sol-cache-banner">
-      <div class="flex flex-wrap gap-x-4 gap-y-1 text-gray-700">
-        <span><span class="font-medium text-gray-900">Última actualización correcta:</span> {{ formatCachedAt(cacheMeta?.last_successful_update) || 'Sin datos previos' }}</span>
-        <span><span class="font-medium text-gray-900">Fuente:</span> {{ dataSourceLabel }}</span>
-        <span>
-          <span class="font-medium text-gray-900">Próxima actualización permitida:</span>
-          <template v-if="cacheMeta?.minutes_until_refresh">
-            en {{ cacheMeta.minutes_until_refresh }} min ({{ formatCachedAt(cacheMeta?.next_refresh_allowed_at) }})
-          </template>
-          <template v-else>Disponible ahora</template>
-        </span>
-        <span><span class="font-medium text-gray-900">Método usado:</span> {{ cacheMeta?.method_label || 'get_all_onus_details' }}</span>
-        <span>
-          <span class="font-medium text-gray-900">Llamadas/hora:</span>
-          {{ cacheMeta?.calls_last_hour ?? 0 }} / {{ cacheMeta?.calls_limit_per_hour ?? 15 }}
-        </span>
+    <details class="sol-cache-banner mb-4">
+      <summary class="sol-cache-banner__summary">Información de caché y límites de API</summary>
+      <div class="sol-cache-banner__body">
+        <div class="flex flex-wrap gap-x-4 gap-y-1 text-gray-700">
+          <span><span class="font-medium text-gray-900">Última actualización correcta:</span> {{ formatCachedAt(cacheMeta?.last_successful_update) || 'Sin datos previos' }}</span>
+          <span><span class="font-medium text-gray-900">Fuente:</span> {{ dataSourceLabel }}</span>
+          <span>
+            <span class="font-medium text-gray-900">Próxima actualización permitida:</span>
+            <template v-if="cacheMeta?.minutes_until_refresh">
+              en {{ cacheMeta.minutes_until_refresh }} min ({{ formatCachedAt(cacheMeta?.next_refresh_allowed_at) }})
+            </template>
+            <template v-else>Disponible ahora</template>
+          </span>
+          <span><span class="font-medium text-gray-900">Método usado:</span> {{ cacheMeta?.method_label || 'get_all_onus_details' }}</span>
+          <span>
+            <span class="font-medium text-gray-900">Llamadas/hora:</span>
+            {{ cacheMeta?.calls_last_hour ?? 0 }} / {{ cacheMeta?.calls_limit_per_hour ?? 15 }}
+          </span>
+        </div>
+        <p v-if="info && infoIsWarning" class="text-amber-800 mt-2 font-medium">{{ info }}</p>
+        <p class="text-amber-800 mt-2 font-medium">
+          {{ cacheMeta?.rate_limit_warning || 'Este método está limitado a 15 llamadas por hora.' }}
+        </p>
+        <p class="text-amber-700 mt-1">
+          Los datos se sirven desde caché (mínimo 10 minutos). SmartOLT solo se consulta si no hay caché, venció, o usted actualiza manualmente tras el intervalo permitido.
+        </p>
       </div>
-      <p class="text-amber-800 mt-2 font-medium">
-        {{ cacheMeta?.rate_limit_warning || 'Este método está limitado a 15 llamadas por hora.' }}
-      </p>
-      <p class="text-amber-700 mt-1">
-        Los datos se sirven desde caché (mínimo 10 minutos). SmartOLT solo se consulta si no hay caché, venció, o usted actualiza manualmente tras el intervalo permitido.
-      </p>
-    </div>
+    </details>
 
     <div class="sol-cards mb-4">
       <article v-for="card in summaryCards" :key="card.key" class="sol-card" :class="`sol-card--${card.tone}`">
@@ -541,78 +578,83 @@ onMounted(() => loadAll())
       </button>
     </div>
 
-    <section v-if="activeTab === 'resumen'" class="card-compact">
-      <h3 class="text-sm font-semibold text-gray-900 mb-3">Resumen operativo</h3>
-      <div class="grid md:grid-cols-2 gap-3 text-sm">
-        <div class="sol-stat-row"><span>ONUs configuradas</span><strong>{{ summary?.total_configured ?? configured.total ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>En línea (con lectura óptica)</span><strong>{{ summary?.online ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>Online sin lectura</span><strong>{{ summary?.online_without_reading ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>Total desconectado</span><strong>{{ summary?.offline ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>PwrFail / LoS / N/A</span><strong>{{ summary?.pwr_fail ?? 0 }} / {{ summary?.los ?? 0 }} / {{ summary?.na ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>Esperando autorización</span><strong>{{ summary?.waiting_authorization ?? unauthorized.total ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>Señal warning</span><strong>{{ summary?.warning_signal ?? 0 }}</strong></div>
-        <div class="sol-stat-row"><span>Señal critical</span><strong>{{ summary?.critical_signal ?? 0 }}</strong></div>
-      </div>
-      <p v-if="cacheMeta?.last_successful_update || configured.cached_at" class="text-xs text-gray-400 mt-3">
-        Última actualización correcta: {{ formatCachedAt(cacheMeta?.last_successful_update ?? configured.cached_at) }}
-        · Fuente: {{ dataSourceLabel }}
-      </p>
-
-      <div v-if="summary?.diagnostics" class="mt-4 border-t border-gray-100 pt-4">
-        <h4 class="text-sm font-semibold text-gray-900 mb-2">Diagnóstico de cálculo</h4>
-        <div class="grid md:grid-cols-2 gap-2 text-xs text-gray-600 mb-3">
-          <p><span class="font-medium text-gray-800">Registros recibidos:</span> {{ summary.diagnostics.total_records }}</p>
-          <p><span class="font-medium text-gray-800">Campo de estado:</span> {{ summary.diagnostics.status_field_used }}</p>
-          <p class="md:col-span-2">
-            <span class="font-medium text-gray-800">Campos de señal:</span>
-            {{ (summary.diagnostics.signal_fields_used || []).join(', ') }}
+    <section v-if="activeTab === 'resumen'" class="card-compact sol-resumen-tab">
+      <details class="sol-tech-accordion">
+        <summary class="sol-tech-accordion__summary">Ver diagnóstico técnico</summary>
+        <div class="sol-tech-accordion__body">
+          <h3 class="text-sm font-semibold text-gray-900 mb-3">Resumen operativo</h3>
+          <div class="grid md:grid-cols-2 gap-3 text-sm">
+            <div class="sol-stat-row"><span>ONUs configuradas</span><strong>{{ summary?.total_configured ?? configured.total ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>En línea (con lectura óptica)</span><strong>{{ summary?.online ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>Online sin lectura</span><strong>{{ summary?.online_without_reading ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>Total desconectado</span><strong>{{ summary?.offline ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>PwrFail / LoS / N/A</span><strong>{{ summary?.pwr_fail ?? 0 }} / {{ summary?.los ?? 0 }} / {{ summary?.na ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>Esperando autorización</span><strong>{{ summary?.waiting_authorization ?? unauthorized.total ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>Señal warning</span><strong>{{ summary?.warning_signal ?? 0 }}</strong></div>
+            <div class="sol-stat-row"><span>Señal critical</span><strong>{{ summary?.critical_signal ?? 0 }}</strong></div>
+          </div>
+          <p v-if="cacheMeta?.last_successful_update || configured.cached_at" class="text-xs text-gray-400 mt-3">
+            Última actualización correcta: {{ formatCachedAt(cacheMeta?.last_successful_update ?? configured.cached_at) }}
+            · Fuente: {{ dataSourceLabel }}
           </p>
-        </div>
 
-        <p class="text-xs font-medium text-gray-800 mb-1">Valores únicos en estado SmartOLT</p>
-        <div class="flex flex-wrap gap-2 mb-3">
-          <span
-            v-for="(count, value) in summary.diagnostics.unique_status_values"
-            :key="value"
-            class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-1 text-[11px] text-gray-700"
-          >
-            {{ value }}: {{ count }}
-          </span>
-        </div>
+          <div v-if="summary?.diagnostics" class="mt-4 border-t border-gray-100 pt-4">
+            <h4 class="text-sm font-semibold text-gray-900 mb-2">Diagnóstico de cálculo</h4>
+            <div class="grid md:grid-cols-2 gap-2 text-xs text-gray-600 mb-3">
+              <p><span class="font-medium text-gray-800">Registros recibidos:</span> {{ summary.diagnostics.total_records }}</p>
+              <p><span class="font-medium text-gray-800">Campo de estado:</span> {{ summary.diagnostics.status_field_used }}</p>
+              <p class="md:col-span-2">
+                <span class="font-medium text-gray-800">Campos de señal:</span>
+                {{ (summary.diagnostics.signal_fields_used || []).join(', ') }}
+              </p>
+            </div>
 
-        <p class="text-xs font-medium text-gray-800 mb-1">Reglas aplicadas</p>
-        <ul class="text-xs text-gray-600 list-disc pl-4 mb-3 space-y-1">
-          <li v-for="(rule, key) in summary.diagnostics.calculation_rules" :key="key">
-            <span class="font-medium text-gray-700">{{ key }}</span>: {{ rule }}
-          </li>
-        </ul>
+            <p class="text-xs font-medium text-gray-800 mb-1">Valores únicos en estado SmartOLT</p>
+            <div class="flex flex-wrap gap-2 mb-3">
+              <span
+                v-for="(count, value) in summary.diagnostics.unique_status_values"
+                :key="value"
+                class="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-1 text-[11px] text-gray-700"
+              >
+                {{ value }}: {{ count }}
+              </span>
+            </div>
 
-        <p class="text-xs font-medium text-gray-800 mb-1">Ejemplos (5 ONUs)</p>
-        <div class="overflow-x-auto">
-          <table class="sol-table">
-            <thead>
-              <tr>
-                <th>SN</th>
-                <th>OLT</th>
-                <th>status</th>
-                <th>signal_1310</th>
-                <th>signal</th>
-                <th>Categoría</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(row, idx) in summary.diagnostics.sample_onus" :key="idx">
-                <td class="font-mono text-xs">{{ row.sn || '—' }}</td>
-                <td>{{ row.olt || '—' }}</td>
-                <td>{{ row.status ?? '—' }}</td>
-                <td>{{ row.signal_1310 ?? '—' }}</td>
-                <td>{{ row.signal ?? '—' }}</td>
-                <td>{{ row.category || '—' }}</td>
-              </tr>
-            </tbody>
-          </table>
+            <p class="text-xs font-medium text-gray-800 mb-1">Reglas aplicadas</p>
+            <ul class="text-xs text-gray-600 list-disc pl-4 mb-3 space-y-1">
+              <li v-for="(rule, key) in summary.diagnostics.calculation_rules" :key="key">
+                <span class="font-medium text-gray-700">{{ key }}</span>: {{ rule }}
+              </li>
+            </ul>
+
+            <p class="text-xs font-medium text-gray-800 mb-1">Ejemplos (5 ONUs)</p>
+            <div class="overflow-x-auto">
+              <table class="sol-table">
+                <thead>
+                  <tr>
+                    <th>SN</th>
+                    <th>OLT</th>
+                    <th>status</th>
+                    <th>signal_1310</th>
+                    <th>signal</th>
+                    <th>Categoría</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, idx) in summary.diagnostics.sample_onus" :key="idx">
+                    <td class="font-mono text-xs">{{ row.sn || '—' }}</td>
+                    <td>{{ row.olt || '—' }}</td>
+                    <td>{{ row.status ?? '—' }}</td>
+                    <td>{{ row.signal_1310 ?? '—' }}</td>
+                    <td>{{ row.signal ?? '—' }}</td>
+                    <td>{{ row.category || '—' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
     </section>
 
     <section v-else-if="activeTab === 'configuradas'" class="card-compact">
@@ -681,7 +723,7 @@ onMounted(() => loadAll())
           <h3 class="text-sm font-semibold text-gray-900">ONUs no configuradas</h3>
           <p class="text-xs text-gray-500 mt-1">
             Pendientes detectadas por SmartOLT (esperando autorización / nuevas).
-            Caché independiente del resumen general.
+            Se consultan automáticamente al abrir el panel y cada 2 minutos en esta pestaña.
           </p>
         </div>
         <button
@@ -971,49 +1013,121 @@ onMounted(() => loadAll())
 }
 
 .sol-cache-banner {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.sol-cache-banner__summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #6b7280;
+  padding: 0.55rem 0.75rem;
+  user-select: none;
+}
+
+.sol-cache-banner__summary::-webkit-details-marker {
+  display: none;
+}
+
+.sol-cache-banner__summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 0.4rem;
+  color: #9ca3af;
+  transition: transform 0.15s ease;
+}
+
+.sol-cache-banner[open] .sol-cache-banner__summary::before {
+  transform: rotate(90deg);
+}
+
+.sol-cache-banner__body {
+  font-size: 0.75rem;
+  padding: 0 0.75rem 0.75rem;
+  border-top: 1px solid #f3f4f6;
   background: #fffbeb;
-  border-color: #fde68a;
 }
 
 .sol-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.75rem;
 }
 
-.sol-card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.75rem;
-  padding: 0.9rem 1rem;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+@media (max-width: 1100px) {
+  .sol-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
+@media (max-width: 640px) {
+  .sol-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.sol-card {
+  position: relative;
+  overflow: hidden;
+  border: none;
+  border-radius: 3px;
+  padding: 0.85rem 1rem 0.75rem;
+  color: #fff;
+  min-height: 7.5rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.sol-card::after {
+  content: '';
+  position: absolute;
+  right: 0.65rem;
+  top: 0.65rem;
+  width: 3.75rem;
+  height: 3.75rem;
+  border: 3px solid rgba(255, 255, 255, 0.22);
+  border-radius: 50%;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.sol-card--blue { background: #00c0ef; }
+.sol-card--green { background: #00a65a; }
+.sol-card--dark { background: #444; }
+.sol-card--orange { background: #f39c12; }
+
 .sol-card__title {
+  position: relative;
+  z-index: 1;
   font-size: 0.72rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: #6b7280;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.95);
+  font-weight: 700;
+  margin: 0;
 }
 
 .sol-card__value {
-  font-size: 1.6rem;
+  position: relative;
+  z-index: 1;
+  font-size: 2.1rem;
   font-weight: 700;
-  line-height: 1.2;
-  margin-top: 0.2rem;
-  color: #111827;
+  line-height: 1.1;
+  margin: 0.35rem 0 0;
+  color: #fff;
 }
 
 .sol-card__sub {
-  font-size: 0.72rem;
-  color: #6b7280;
-  margin-top: 0.35rem;
+  position: relative;
+  z-index: 1;
+  font-size: 0.7rem;
+  color: rgba(255, 255, 255, 0.92);
+  margin: 0.55rem 0 0;
+  padding-top: 0.45rem;
+  border-top: 1px solid rgba(255, 255, 255, 0.28);
 }
-
-.sol-card--green .sol-card__value { color: #047857; }
-.sol-card--red .sol-card__value { color: #b91c1c; }
-.sol-card--amber .sol-card__value { color: #b45309; }
-.sol-card--orange .sol-card__value { color: #c2410c; }
 
 .sol-tabs {
   display: flex;
@@ -1080,6 +1194,47 @@ onMounted(() => loadAll())
 .sol-badge--offline { background: #fee2e2; color: #b91c1c; }
 .sol-badge--pending { background: #fef3c7; color: #b45309; }
 .sol-badge--neutral { background: #f3f4f6; color: #4b5563; }
+
+.sol-resumen-tab {
+  padding: 0.75rem 1rem;
+}
+
+.sol-tech-accordion {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.75rem;
+  background: #fff;
+}
+
+.sol-tech-accordion__summary {
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #374151;
+  padding: 0.75rem 1rem;
+  user-select: none;
+}
+
+.sol-tech-accordion__summary::-webkit-details-marker {
+  display: none;
+}
+
+.sol-tech-accordion__summary::before {
+  content: '▸';
+  display: inline-block;
+  margin-right: 0.45rem;
+  color: #6b7280;
+  transition: transform 0.15s ease;
+}
+
+.sol-tech-accordion[open] .sol-tech-accordion__summary::before {
+  transform: rotate(90deg);
+}
+
+.sol-tech-accordion__body {
+  padding: 0 1rem 1rem;
+  border-top: 1px solid #f3f4f6;
+}
 
 .sol-stat-row {
   display: flex;

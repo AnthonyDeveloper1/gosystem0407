@@ -4,14 +4,15 @@ import { RouterLink, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import tecnicoApi from '@/services/tecnico'
 import { formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const router = useRouter()
 
 const activeTab = ref('disponibles')
 const loading = ref(true)
 const claiming = ref(false)
 const error = ref('')
-const successMsg = ref('')
 const search = ref('')
 const rows = ref([])
 const summary = ref({
@@ -91,7 +92,7 @@ async function confirmSolicitar() {
   error.value = ''
   try {
     await tecnicoApi.solicitarAlta(selectedRow.value.installation_id, { motivo: text })
-    successMsg.value = 'Alta asignada correctamente. Ya está en Mis Instalaciones.'
+    goToast.success('Alta asignada correctamente. Ya está en Mis Instalaciones.')
     closeModal()
     activeTab.value = 'mis_solicitudes'
     await load()
@@ -99,7 +100,7 @@ async function confirmSolicitar() {
       router.push('/tecnico/instalaciones')
     }, 1500)
   } catch (e) {
-    motivoError.value = e.response?.data?.message ?? 'No se pudo solicitar la alta.'
+    goToast.apiError(e, 'No se pudo solicitar la alta.')
   } finally {
     claiming.value = false
   }
@@ -123,7 +124,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Portal técnico"
       title="Solicitar Altas"
@@ -140,7 +141,6 @@ onMounted(load)
     </ModuleHeader>
 
     <div v-if="error" class="alert-error mb-4">{{ error }}</div>
-    <div v-if="successMsg" class="alert-success mb-4">{{ successMsg }}</div>
 
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
       <div

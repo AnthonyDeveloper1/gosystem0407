@@ -4,11 +4,12 @@ import { useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import IconBtn from '@/components/ui/IconBtn.vue'
 import ipPoolsApi from '@/services/ipPools'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const router = useRouter()
 const pools = ref([])
 const loading = ref(true)
-const msg = ref('')
 const error = ref('')
 
 const estadoClass = {
@@ -38,20 +39,20 @@ async function deactivate(pool) {
   if (!confirm(`¿Desactivar la pool "${pool.nombre}"?`)) return
   try {
     await ipPoolsApi.update(pool.id, { estado: 'inactivo' })
-    msg.value = 'Pool desactivada.'
+    goToast.success('Pool desactivada.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error al desactivar.'
+    goToast.apiError(e, 'Error al desactivar.')
   }
 }
 
 async function activate(pool) {
   try {
     await ipPoolsApi.update(pool.id, { estado: 'activo' })
-    msg.value = 'Pool activada.'
+    goToast.success('Pool activada.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'Error al activar.'
+    goToast.apiError(e, 'Error al activar.')
   }
 }
 
@@ -59,7 +60,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Catálogos · IP Pools"
       title="IP Pools"
@@ -70,8 +71,6 @@ onMounted(load)
         <button type="button" class="btn-primary !py-2 !px-4 !text-sm" @click="router.push('/configuracion/routers/catalogos/ip-pools/nuevo')">Nuevo pool</button>
       </template>
     </ModuleHeader>
-
-    <div v-if="msg" class="alert-success">{{ msg }}</div>
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div v-if="loading" class="card-compact text-center py-8 text-gray-400 text-sm">Cargando pools...</div>

@@ -1,0 +1,38 @@
+/**
+ * GO Systems — páginas de autenticación (complementa Login.vue scoped)
+ */
+
+.login-page {
+  background: var(--go-bg);
+}
+
+.login-submit.btn-primary {
+  background: linear-gradient(180deg, var(--go-primary-hover) 0%, var(--go-primary) 100%);
+  border: 1px solid var(--go-primary-deep);
+  box-shadow: 0 2px 8px rgba(22, 119, 255, 0.22);
+}
+
+.login-submit.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #4a9dff 0%, var(--go-primary-hover) 100%);
+}
+
+.login-form__input:focus {
+  border-color: var(--go-primary);
+  box-shadow: 0 0 0 3px var(--go-primary-glow);
+}
+
+.login-form__link {
+  color: var(--go-accent);
+}
+
+.login-form__link:hover {
+  color: var(--go-accent-hover);
+}
+
+.login-brand__accent {
+  color: var(--go-accent);
+}
+
+.login-brand__eyebrow {
+  color: var(--go-cyan);
+}

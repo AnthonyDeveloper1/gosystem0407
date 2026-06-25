@@ -3,11 +3,12 @@ import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import ponNetworkMappingsApi from '@/services/ponNetworkMappings'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const router = useRouter()
 const items = ref([])
 const loading = ref(true)
-const msg = ref('')
 const error = ref('')
 
 const estadoClass = {
@@ -32,10 +33,10 @@ async function deactivate(row) {
   if (!confirm(`¿Desactivar mapeo PON ${row.smartolt_olt_name || row.smartolt_olt_id} / ${row.board}/${row.port}?`)) return
   try {
     await ponNetworkMappingsApi.deactivate(row.id)
-    msg.value = 'Mapeo desactivado.'
+    goToast.success('Mapeo desactivado.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo desactivar.'
+    goToast.apiError(e, 'No se pudo desactivar.')
   }
 }
 
@@ -43,7 +44,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       eyebrow="Gestión de Red"
       title="Mapeo PON"
@@ -56,8 +57,6 @@ onMounted(load)
         </button>
       </template>
     </ModuleHeader>
-
-    <div v-if="msg" class="alert-success">{{ msg }}</div>
     <div v-if="error" class="alert-error">{{ error }}</div>
 
     <div v-if="loading" class="card-compact text-center py-8 text-gray-400 text-sm">Cargando mapeos...</div>

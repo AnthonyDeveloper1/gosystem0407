@@ -173,7 +173,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader title="Gestión de Staff" subtitle="Administra el personal y accesos del sistema">
       <template #actions>
         <button @click="openCreate" class="btn-primary !py-2 !px-4 !text-sm flex items-center gap-2">

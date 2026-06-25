@@ -6,7 +6,9 @@ import LocationMapModal from '@/components/ui/LocationMapModal.vue'
 import ticketsApi from '@/services/tickets'
 import { ticketEstadoBadge, ticketPrioridadBadge } from '@/utils/ticketDisplay'
 import { formatDateTimeLima, formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
 
@@ -14,7 +16,6 @@ const ticket = ref(null)
 const catalog = ref({ tipos: [], prioridades: [], canales: [] })
 const loading = ref(true)
 const error = ref('')
-const success = ref('')
 const actionLoading = ref(false)
 const editing = ref(false)
 const mapOpen = ref(false)
@@ -129,7 +130,6 @@ async function load() {
 function startEdit() {
   syncEditForm()
   editing.value = true
-  success.value = ''
 }
 
 function cancelEdit() {
@@ -171,9 +171,9 @@ async function saveEdit() {
     const { data } = await ticketsApi.update(ticketId.value, payload)
     ticket.value = data?.data ?? ticket.value
     editing.value = false
-    success.value = data.message ?? 'Ticket actualizado.'
+    goToast.success(data.message ?? 'Ticket actualizado.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo actualizar el ticket.'
+    goToast.apiError(e, 'No se pudo actualizar el ticket.')
   } finally {
     actionLoading.value = false
   }
@@ -186,10 +186,10 @@ async function changeEstado() {
   try {
     const { data } = await ticketsApi.changeEstado(ticketId.value, { estado: nuevoEstado.value })
     ticket.value = data?.data ?? ticket.value
-    success.value = 'Estado actualizado.'
+    goToast.success('Estado actualizado.')
     nuevoEstado.value = ''
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo cambiar el estado.'
+    goToast.apiError(e, 'No se pudo cambiar el estado.')
   } finally {
     actionLoading.value = false
   }
@@ -203,9 +203,9 @@ async function addComentario() {
     const { data } = await ticketsApi.comentario(ticketId.value, comentario.value.trim())
     ticket.value = data?.data ?? ticket.value
     comentario.value = ''
-    success.value = 'Comentario agregado.'
+    goToast.success('Comentario agregado.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo agregar el comentario.'
+    goToast.apiError(e, 'No se pudo agregar el comentario.')
   } finally {
     actionLoading.value = false
   }
@@ -234,9 +234,9 @@ async function cerrarTicket() {
     ticket.value = data?.data ?? ticket.value
     closeCerrarModal()
     editing.value = false
-    success.value = data.message ?? 'Ticket cerrado.'
+    goToast.success(data.message ?? 'Ticket cerrado.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo cerrar el ticket.'
+    goToast.apiError(e, 'No se pudo cerrar el ticket.')
   } finally {
     actionLoading.value = false
   }
@@ -248,9 +248,9 @@ async function reabrirTicket() {
   try {
     const { data } = await ticketsApi.reabrir(ticketId.value, 'Ticket reabierto desde mesa de ayuda.')
     ticket.value = data?.data ?? ticket.value
-    success.value = 'Ticket reabierto.'
+    goToast.success('Ticket reabierto.')
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo reabrir.'
+    goToast.apiError(e, 'No se pudo reabrir.')
   } finally {
     actionLoading.value = false
   }
@@ -264,7 +264,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content ticket-detail-page">
+  <div class="page-content ticket-detail-page" data-module="app">
     <div v-if="loading" class="text-gray-400 py-8 text-center">Cargando...</div>
 
     <template v-else-if="ticket">
@@ -343,7 +343,6 @@ onMounted(async () => {
       </header>
 
       <div v-if="error" class="alert-error mb-2">{{ error }}</div>
-      <div v-if="success" class="alert-success mb-2">{{ success }}</div>
 
       <div class="ticket-detail-grid">
         <div class="ticket-detail-main space-y-2">

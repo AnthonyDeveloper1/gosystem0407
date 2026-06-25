@@ -1,7 +1,9 @@
 <script setup>
 import { RouterView } from 'vue-router'
+import Toast from 'primevue/toast'
 </script>
 
 <template>
+  <Toast position="top-right" group="go" class="go-toast" />
   <RouterView />
 </template>

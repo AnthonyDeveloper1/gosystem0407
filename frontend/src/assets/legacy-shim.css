@@ -1,0 +1,35 @@
+/**
+ * GO Systems — shim de compatibilidad legacy MikroWISP
+ * Solo alias de tokens. Sin reglas visuales (ver components/*.css y modules/*.css).
+ */
+
+:root {
+  --mw-primary: var(--go-primary);
+  --mw-primary-dark: var(--go-primary-deep);
+  --mw-primary-darker: var(--go-primary-deep);
+  --mw-bg: var(--go-bg);
+  --mw-sidebar: var(--isp-sidebar-bg);
+  --mw-window-border: var(--go-border);
+  --mw-table-head: var(--go-primary-soft);
+  --mw-table-border: var(--go-border);
+  --mw-text: var(--go-text);
+  --mw-text-muted: var(--go-text-muted);
+  --mw-danger: var(--go-danger);
+  --mw-radius: var(--go-radius-sm);
+  --mw-font: 'Inter', ui-sans-serif, system-ui, sans-serif;
+}
+
+/* Conexión ventana → cuerpo (sin colores legacy) */
+.page-content > .module-header + .card-table,
+.page-content > .module-header + .alert-error + .card-table,
+.page-content > .module-header + .alert-success + .card-table,
+.page-content > .module-header + .alert-warning + .card-table,
+.page-content > .module-header + .mb-4 + .card-table,
+.page-content > .module-header ~ .card-table:first-of-type {
+  border-radius: 0 0 var(--go-radius-lg) var(--go-radius-lg);
+  border-top: none;
+}
+
+.page-content > .module-header + *:not(.card-table) {
+  margin-top: 0;
+}

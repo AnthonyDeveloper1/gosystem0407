@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Client;
 use App\Models\ClientEvidence;
 use App\Models\Prospect;
+use App\Models\ProspectEvidence;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -20,7 +21,14 @@ class ClientEvidenceImageService
 
     public static function canProcessImages(): bool
     {
-        return extension_loaded('gd') || extension_loaded('imagick');
+        if (extension_loaded('imagick')) {
+            return true;
+        }
+
+        return extension_loaded('gd')
+            && function_exists('imagecreatefromjpeg')
+            && function_exists('imagecreatefrompng')
+            && function_exists('imagewebp');
     }
 
     /**
@@ -90,6 +98,19 @@ class ClientEvidenceImageService
     }
 
     public function deleteFiles(ClientEvidence $evidence): void
+    {
+        foreach ([$evidence->file_url, $evidence->thumbnail_url] as $url) {
+            if (! $url) {
+                continue;
+            }
+            $path = $this->urlToStoragePath($url);
+            if ($path && Storage::disk('public')->exists($path)) {
+                Storage::disk('public')->delete($path);
+            }
+        }
+    }
+
+    public function deleteProspectEvidenceFiles(ProspectEvidence $evidence): void
     {
         foreach ([$evidence->file_url, $evidence->thumbnail_url] as $url) {
             if (! $url) {

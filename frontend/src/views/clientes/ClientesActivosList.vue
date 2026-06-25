@@ -8,7 +8,9 @@ import ClientRowActions from '@/components/clientes/ClientRowActions.vue'
 import activeClientsApi from '@/services/activeClients'
 import { openWhatsapp } from '@/utils/whatsapp'
 import { formatDateLima, formatTimeLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const router = useRouter()
 
 const rows = ref([])
@@ -16,7 +18,6 @@ const loading = ref(true)
 const conexionLoading = ref(false)
 const lastConexionUpdate = ref(null)
 const error = ref('')
-const infoMsg = ref('')
 const actionLoading = ref(false)
 const search = ref('')
 const filterEstado = ref('')
@@ -471,7 +472,7 @@ function formatTecnologia(v) {
 const formatDate = formatDateLima
 
 function stubAction(label) {
-  infoMsg.value = `«${label}» — disponible en la siguiente fase.`
+  goToast.info(`«${label}» — disponible en la siguiente fase.`)
 }
 
 async function refreshConexiones() {
@@ -616,7 +617,6 @@ async function runAction(type, row = modal.value?.row) {
   if (!row) return
   actionLoading.value = true
   error.value = ''
-  infoMsg.value = ''
   try {
     let res
     switch (type) {
@@ -634,20 +634,20 @@ async function runAction(type, row = modal.value?.row) {
         break
       case 'test_mikrotik':
         res = await activeClientsApi.testMikrotik(row.id)
-        infoMsg.value = res.data?.data?.connection?.message ?? 'Test de conexión completado.'
+        goToast.success(res.data?.data?.connection?.message ?? 'Test de conexión completado.')
         await load()
         closeModal()
         return
       case 'cancelar':
         res = await activeClientsApi.cancelar(row.id, { retirar_mikrotik: cancelarForm.value.retirarMikrotik })
         await load()
-        infoMsg.value = res.data?.message ?? 'Cliente cancelado.'
+        goToast.success(res.data?.message ?? 'Cliente cancelado.')
         closeModal()
         return
       case 'eliminar': {
         const validationError = validateEliminarCliente(row)
         if (validationError) {
-          error.value = validationError
+          goToast.error(validationError)
           return
         }
         const soloSistema = eliminarSoloSistema(row)
@@ -655,8 +655,7 @@ async function runAction(type, row = modal.value?.row) {
         rows.value = rows.value.filter((r) => r.id !== row.id)
         selectedIds.value.delete(row.id)
         await load()
-        infoMsg.value = (res.data?.message ?? 'Cliente eliminado correctamente.')
-          + formatEliminarSummary(res.data?.summary)
+        goToast.success((res.data?.message ?? 'Cliente eliminado correctamente.') + formatEliminarSummary(res.data?.summary))
         closeModal()
         return
       }
@@ -670,14 +669,13 @@ async function runAction(type, row = modal.value?.row) {
     } else {
       await load()
     }
-    infoMsg.value = res.data?.message ?? 'Acción completada.'
+    goToast.success(res.data?.message ?? 'Acción completada.')
     closeModal()
   } catch (e) {
     if (type === 'eliminar') {
-      error.value = e.response?.data?.message
-        ?? 'No se pudo eliminar en MikroTik. El cliente no fue eliminado del sistema.'
+      goToast.apiError(e, 'No se pudo eliminar en MikroTik. El cliente no fue eliminado del sistema.')
     } else {
-      error.value = e.response?.data?.message ?? 'No se pudo completar la acción.'
+      goToast.apiError(e, 'No se pudo completar la acción.')
     }
   } finally {
     actionLoading.value = false
@@ -688,7 +686,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content clients-module-go" data-module="clients">
     <ModuleHeader
       eyebrow="Clientes"
       title="Listado de Clientes"
@@ -702,7 +700,6 @@ onMounted(load)
     </ModuleHeader>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="infoMsg" class="alert-success">{{ infoMsg }}</div>
 
     <div class="filters-bar">
       <input v-model="search" type="search" class="input !py-1.5" placeholder="Buscar cliente, IP, documento..." />
@@ -719,7 +716,7 @@ onMounted(load)
     <div class="card-table">
       <div class="toolbar-go toolbar-go--in-card flex-col lg:flex-row lg:items-center lg:justify-between">
         <div class="flex flex-wrap items-center gap-2">
-          <span :class="['text-[11px] font-medium', selectedCount === 1 ? 'text-primary' : 'text-gray-400']">{{ selectionMessage }}</span>
+          <span :class="['clients-selection-hint', { 'clients-selection-hint--active': selectedCount === 1 }]">{{ selectionMessage }}</span>
           <InstallationActionsMenu
             label="Herramientas ▾"
             :sections="toolsMenuSections"
@@ -731,10 +728,10 @@ onMounted(load)
           <button type="button" class="btn-secondary !text-xs opacity-60" @click="stubAction('Facturación')">Facturación</button>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" class="btn-secondary !text-[10px] !px-2 !py-1 opacity-60" @click="stubAction('CSV')">CSV</button>
-          <button type="button" class="btn-secondary !text-[10px] !px-2 !py-1 opacity-60" @click="stubAction('Excel')">Excel</button>
-          <button type="button" class="btn-secondary !text-[10px] !px-2 !py-1 opacity-60" @click="stubAction('Imprimir')">Imprimir</button>
-          <span class="text-[11px] text-gray-400">{{ tableFilteredRows.length }} cliente(s)</span>
+          <button type="button" class="btn-secondary clients-export-btn" @click="stubAction('CSV')">CSV</button>
+          <button type="button" class="btn-secondary clients-export-btn" @click="stubAction('Excel')">Excel</button>
+          <button type="button" class="btn-secondary clients-export-btn" @click="stubAction('Imprimir')">Imprimir</button>
+          <span class="clients-table-count">{{ tableFilteredRows.length }} cliente(s)</span>
         </div>
       </div>
 
@@ -1081,27 +1078,27 @@ onMounted(load)
 }
 
 .client-name-link {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  color: #0f172a;
+  color: var(--go-primary-deep);
   @apply no-underline transition-colors;
 }
 
 .client-name-link:hover {
-  color: #334155;
+  color: var(--go-primary);
   @apply underline;
 }
 
 .client-phone-cell {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 400;
-  color: #64748b;
+  color: var(--go-text-muted);
 }
 
 .client-doc-cell {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 400;
-  color: #64748b;
+  color: var(--go-text-muted);
   font-variant-numeric: tabular-nums;
 }
 </style>

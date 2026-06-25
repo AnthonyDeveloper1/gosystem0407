@@ -8,6 +8,7 @@ import installationsApi from '@/services/installations'
 import api from '@/services/api'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima } from '@/utils/dateFormat'
+import { useGoToast } from '@/composables/useGoToast'
 import {
   INSTALLATION_BUCKETS,
   resolveInstallationBucket,
@@ -31,7 +32,6 @@ const catalogTecnicos = ref([])
 const pendingSummary = ref({ pendientes_count: 0, items: [] })
 const loading = ref(true)
 const error = ref('')
-const infoMsg = ref('')
 const showFilters = ref(true)
 const selectedIds = ref(new Set())
 const modal = ref(null)
@@ -352,17 +352,19 @@ function clearFilters() {
 }
 
 function resetActionForms(row) {
+  const fechaProgramada = row.installation?.fecha_programada ?? row.installation?.fecha ?? ''
+  const fechaVentas = row.fecha_tentativa_ventas_iso ?? ''
   Object.assign(atenderForm, {
     factibilidad: 'pendiente',
     cobertura: false,
     tecnico_id: row.installation?.tecnico?.id ?? '',
-    fecha: row.installation?.fecha ?? '',
+    fecha: fechaProgramada || fechaVentas,
     hora_inicio: row.installation?.hora_inicio ?? '09:00',
     hora_fin: row.installation?.hora_fin ?? '11:00',
     notas: '',
   })
   Object.assign(reprogramarForm, {
-    fecha: row.installation?.fecha ?? '',
+    fecha: fechaProgramada || fechaVentas,
     hora_inicio: row.installation?.hora_inicio ?? '09:00',
     hora_fin: row.installation?.hora_fin ?? '11:00',
     motivo: '',
@@ -391,7 +393,6 @@ function openAction(type, row) {
 
 async function iniciarInstalacion(row) {
   error.value = ''
-  infoMsg.value = ''
   actionLoading.value = true
   try {
     const instEstado = row.installation?.estado
@@ -400,7 +401,7 @@ async function iniciarInstalacion(row) {
     }
     router.push(`${listBasePath.value}/${row.id}/atender`)
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo iniciar la instalación.'
+    goToast.apiError(e, 'No se pudo iniciar la instalación.')
   } finally {
     actionLoading.value = false
   }
@@ -418,10 +419,10 @@ async function confirmEliminar() {
   try {
     await installationsApi.eliminar(modal.value.row.id)
     closeModal()
-    infoMsg.value = 'Instalación eliminada correctamente.'
+    goToast.success('Instalación eliminada correctamente.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo eliminar la instalación.'
+    goToast.apiError(e, 'No se pudo eliminar la instalación.')
   } finally {
     actionLoading.value = false
   }
@@ -449,10 +450,10 @@ async function confirmAdminPurge() {
       clientId: row.id,
     })
     closeModal()
-    infoMsg.value = 'Instalación, cliente y registros relacionados eliminados correctamente.'
+    goToast.success('Instalación, cliente y registros relacionados eliminados correctamente.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo eliminar la instalación y el cliente.'
+    goToast.apiError(e, 'No se pudo eliminar la instalación y el cliente.')
   } finally {
     actionLoading.value = false
   }
@@ -469,10 +470,10 @@ async function confirmDeleteAll() {
     const { data } = await installationsApi.eliminarTodosConClientes(deleteAllPhrase.value.trim())
     closeModal()
     const total = Object.values(data.summary ?? {}).reduce((sum, n) => sum + Number(n || 0), 0)
-    infoMsg.value = `Limpieza completada. ${total} registro(s) afectado(s).`
+    goToast.success(`Limpieza completada. ${total} registro(s) afectado(s).`)
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo eliminar todas las instalaciones.'
+    goToast.apiError(e, 'No se pudo eliminar todas las instalaciones.')
   } finally {
     actionLoading.value = false
   }
@@ -482,7 +483,6 @@ async function submitAction(type) {
   if (!modal.value?.row) return
   actionLoading.value = true
   error.value = ''
-  infoMsg.value = ''
   const clientId = modal.value.row.id
 
   try {
@@ -496,28 +496,28 @@ async function submitAction(type) {
         hora_fin: atenderForm.hora_fin,
         notas: atenderForm.notas,
       })
-      infoMsg.value = 'Pre-instalación registrada correctamente.'
+      goToast.success('Pre-instalación registrada correctamente.')
     } else if (type === 'reprogramar') {
       if (!reprogramarForm.fecha) {
         error.value = 'Indique la nueva fecha.'
         return
       }
       await installationsApi.reprogramar(clientId, reprogramarForm)
-      infoMsg.value = 'Instalación reprogramada.'
+      goToast.success('Instalación reprogramada.')
     } else if (type === 'rechazar') {
       await installationsApi.rechazar(clientId, rechazarForm.motivo.trim())
-      infoMsg.value = 'Solicitud rechazada.'
+      goToast.success('Solicitud rechazada.')
     } else if (type === 'cancelar') {
       await installationsApi.cancelar(clientId, {
         motivo: cancelarForm.motivo,
         confirmado: true,
       })
-      infoMsg.value = 'Solicitud cancelada.'
+      goToast.success('Solicitud cancelada.')
     }
     closeModal()
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo completar la acción.'
+    goToast.apiError(e, 'No se pudo completar la acción.')
   } finally {
     actionLoading.value = false
   }
@@ -536,7 +536,6 @@ async function loadCatalog() {
 async function load() {
   loading.value = true
   error.value = ''
-  infoMsg.value = ''
   try {
     const listParams = tecnicoMode.value ? {} : { bucket: activeBucket.value }
     const [{ data: listRes }, { data: summaryRes }] = await Promise.all([
@@ -569,7 +568,7 @@ watch(
 </script>
 
 <template>
-  <div class="page-content">
+  <div class="page-content" data-module="app">
     <ModuleHeader
       :eyebrow="tecnicoMode ? 'Portal técnico' : 'Instalaciones'"
       :title="tecnicoMode ? 'Mis instalaciones' : bucketMeta.title"
@@ -598,7 +597,6 @@ watch(
     </ModuleHeader>
 
     <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="infoMsg" class="alert-success">{{ infoMsg }}</div>
 
     <div
       v-if="!tecnicoMode && activeBucket === 'solicitudes' && pendingSummary.pendientes_count > 0"
@@ -860,6 +858,12 @@ watch(
               <div>
                 <label class="field__label">Fecha programada</label>
                 <input v-model="atenderForm.fecha" type="date" class="input !py-2 !text-sm" />
+                <p
+                  v-if="modal.row?.fecha_tentativa_ventas"
+                  class="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded px-2 py-1.5 mt-1.5"
+                >
+                  Ventas indicó: <strong>{{ modal.row.fecha_tentativa_ventas }}</strong>. Confirme o cambie la fecha.
+                </p>
               </div>
               <div>
                 <label class="field__label">Hora inicio</label>

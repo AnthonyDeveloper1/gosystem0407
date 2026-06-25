@@ -1,0 +1,9 @@
+/**
+ * GO Systems — módulo SmartOLT (página de configuración)
+ */
+
+.page-content[data-module="smartolt"],
+.page-content.smartolt-page {
+  font-size: var(--fs-base);
+  color: var(--go-text);
+}

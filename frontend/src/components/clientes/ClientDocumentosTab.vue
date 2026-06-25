@@ -3,7 +3,9 @@ import { ref, onMounted } from 'vue'
 import { useAuthStore } from '@/store/auth'
 import SectionHeaderIcon from '@/components/ui/SectionHeaderIcon.vue'
 import clientContractsApi, { CONTRACT_TYPES, CONTRACT_STATES } from '@/services/clientContracts'
+import { useGoToast } from '@/composables/useGoToast'
 
+const goToast = useGoToast()
 const props = defineProps({
   clientId: { type: [String, Number], required: true },
 })
@@ -13,7 +15,6 @@ const auth = useAuthStore()
 const items = ref([])
 const loading = ref(true)
 const error = ref('')
-const successMsg = ref('')
 const uploadOpen = ref(false)
 const uploading = ref(false)
 const uploadError = ref('')
@@ -63,7 +64,7 @@ async function submitUpload() {
   uploading.value = true
   try {
     const { data } = await clientContractsApi.upload(props.clientId, formData)
-    successMsg.value = data.message ?? 'Documento guardado.'
+    goToast.success(data.message ?? 'Documento guardado.')
     uploadOpen.value = false
     await load()
   } catch (e) {
@@ -77,10 +78,10 @@ async function removeItem(item) {
   if (!canDelete() || !confirm(`¿Eliminar "${item.titulo}"?`)) return
   try {
     await clientContractsApi.remove(props.clientId, item.id)
-    successMsg.value = 'Documento eliminado.'
+    goToast.success('Documento eliminado.')
     await load()
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo eliminar.'
+    goToast.apiError(e, 'No se pudo eliminar.')
   }
 }
 
@@ -107,7 +108,6 @@ onMounted(load)
       <button type="button" class="btn-primary !text-xs !py-2 !px-3" @click="openUpload">Subir documento</button>
     </header>
 
-    <p v-if="successMsg" class="text-xs text-green-700 bg-green-50 border border-green-200 rounded px-3 py-2 mb-3">{{ successMsg }}</p>
     <p v-if="error" class="alert-error mb-3">{{ error }}</p>
 
     <div v-if="loading" class="text-center py-10 text-gray-400 text-sm">Cargando documentos...</div>

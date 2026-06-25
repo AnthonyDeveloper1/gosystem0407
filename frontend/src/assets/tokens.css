@@ -1,0 +1,139 @@
+/**
+ * GO Systems — Design tokens (única fuente de verdad)
+ */
+
+:root {
+  --go-primary: #1677ff;
+  --go-primary-deep: #0f3d91;
+  --go-primary-hover: #2f89ff;
+  --go-primary-soft: #e8f1ff;
+  --go-primary-glow: rgba(22, 119, 255, 0.18);
+
+  --go-accent: #ff2b85;
+  --go-accent-hover: #e61e73;
+  --go-accent-soft: #ffe8f2;
+
+  --go-cyan: #00b8d9;
+  --go-cyan-soft: #e0f7fc;
+
+  --go-success: #16c784;
+  --go-success-soft: #e3f9ef;
+
+  --go-warning: #ff9f1a;
+  --go-warning-soft: #fff4e5;
+
+  --go-danger: #f04438;
+  --go-danger-soft: #feeceb;
+
+  --go-violet: #7c3aed;
+  --go-violet-soft: #f0e8ff;
+
+  --go-neutral: #4a5d78;
+  --go-neutral-soft: #eef2f8;
+
+  --go-bg: #f4f7fb;
+  --go-surface: #ffffff;
+  --go-surface-soft: #f5f9ff;
+  --go-border: #d9e2f1;
+  --go-border-strong: #b8c9e3;
+
+  --go-text: #10243e;
+  --go-text-muted: #5f7290;
+  --go-text-faint: #8a9bb5;
+
+  --go-radius: 8px;
+  --go-radius-sm: 6px;
+  --go-radius-lg: 12px;
+
+  --go-shadow-card:
+    0 1px 2px rgba(16, 36, 62, 0.04),
+    0 4px 14px rgba(15, 61, 145, 0.07);
+  --go-shadow-panel-hover:
+    0 4px 8px rgba(16, 36, 62, 0.06),
+    0 10px 28px rgba(15, 61, 145, 0.1);
+
+  --go-transition: 180ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  --color-primary: var(--go-primary);
+  --color-accent: var(--go-accent);
+  --isp-sidebar-bg: #1a2744;
+  --isp-sidebar-width: 15rem;
+  --isp-page-bg: var(--go-bg);
+  --isp-topbar-bg: var(--go-surface);
+  --isp-topbar-height: 2.75rem;
+  --isp-primary: var(--go-primary);
+  --isp-accent: var(--go-accent);
+  --isp-success: var(--go-success);
+  --isp-text: var(--go-text);
+  --isp-text-muted: var(--go-text-muted);
+  --isp-bg-muted: var(--go-neutral-soft);
+  --surface-page: var(--go-bg);
+  --surface-card: var(--go-surface);
+  --border-soft: var(--go-border);
+  --border-card: var(--go-border);
+  --shadow-card: var(--go-shadow-card);
+  --input-border: var(--go-border-strong);
+  --table-head-bg: #edf3fc;
+  --table-head-border: var(--go-border-strong);
+  --table-head-text: var(--go-primary-deep);
+  --table-head-muted: var(--go-text-muted);
+  --table-filter-bg: #f5f9ff;
+  --table-head-row-height: 38px;
+  --header-section-bg: linear-gradient(180deg, #f5f9ff 0%, #eef4fc 100%);
+  --header-section-border: var(--go-border);
+  --section-header-bg: linear-gradient(180deg, #f5f9ff 0%, #eef4fc 100%);
+  --section-header-border: var(--go-border);
+  --header-toolbar-bg: var(--go-surface);
+  --header-toolbar-border: var(--go-border);
+  --page-max-width: 100%;
+  --page-width-ratio: 100%;
+  --page-inline-padding: clamp(0.5rem, 0.75vw, 0.875rem);
+  --app-main-padding-block: clamp(0.5rem, 0.75vw, 0.625rem);
+  --app-main-padding-inline: clamp(0.375rem, 0.6vw, 0.75rem);
+  --fs-2xs: 0.6875rem;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-base: 0.875rem;
+  --fs-md: 0.9375rem;
+  --fs-table-head: 0.75rem;
+  --fs-table-cell: 0.8125rem;
+  --fs-label: 0.8125rem;
+  --fs-input: 0.875rem;
+  --fs-badge: 0.75rem;
+  --app-header-height: 3.5rem;
+
+  --tech-primary: var(--go-primary);
+  --tech-primary-deep: var(--go-primary-deep);
+  --tech-primary-hover: var(--go-primary-hover);
+  --tech-primary-soft: var(--go-primary-soft);
+  --tech-primary-glow: var(--go-primary-glow);
+  --tech-accent: var(--go-accent);
+  --tech-accent-hover: var(--go-accent-hover);
+  --tech-accent-soft: var(--go-accent-soft);
+  --tech-cyan: var(--go-cyan);
+  --tech-cyan-soft: var(--go-cyan-soft);
+  --tech-success: var(--go-success);
+  --tech-success-soft: var(--go-success-soft);
+  --tech-warning: var(--go-warning);
+  --tech-warning-soft: var(--go-warning-soft);
+  --tech-danger: var(--go-danger);
+  --tech-danger-soft: var(--go-danger-soft);
+  --tech-violet: var(--go-violet);
+  --tech-violet-soft: var(--go-violet-soft);
+  --tech-neutral: var(--go-neutral);
+  --tech-neutral-soft: var(--go-neutral-soft);
+  --tech-bg: var(--go-bg);
+  --tech-surface: var(--go-surface);
+  --tech-border: var(--go-border);
+  --tech-border-strong: var(--go-border-strong);
+  --tech-text: var(--go-text);
+  --tech-text-muted: var(--go-text-muted);
+  --tech-text-faint: var(--go-text-faint);
+  --tech-radius: var(--go-radius);
+  --tech-radius-sm: var(--go-radius-sm);
+  --tech-radius-lg: var(--go-radius-lg);
+  --tech-shadow-panel: var(--go-shadow-card);
+  --tech-shadow-panel-hover: var(--go-shadow-panel-hover);
+  --tech-shadow-inset: inset 0 0 0 1px rgba(22, 119, 255, 0.12);
+  --tech-transition: var(--go-transition);
+}

@@ -1,4 +1,7 @@
 <script setup>
+import smartoltLogo from '@/assets/smartolt-logo.png'
+import mikrotikRouterImg from '@/assets/mikrotik-router.png'
+
 defineProps({
   title: { type: String, required: true },
   description: { type: String, required: true },
@@ -9,8 +12,27 @@ defineProps({
 
 <template>
   <RouterLink :to="to" class="settings-module-card group">
-    <div class="settings-module-card__icon" aria-hidden="true">
-      <svg v-if="icon === 'billing'" class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
+    <div
+      class="settings-module-card__icon"
+      :class="{
+        'settings-module-card__icon--smartolt': icon === 'smartolt',
+        'settings-module-card__icon--router': icon === 'router',
+      }"
+      aria-hidden="true"
+    >
+      <img
+        v-if="icon === 'smartolt'"
+        :src="smartoltLogo"
+        alt=""
+        class="settings-module-card__logo"
+      />
+      <img
+        v-else-if="icon === 'router'"
+        :src="mikrotikRouterImg"
+        alt=""
+        class="settings-module-card__logo settings-module-card__logo--router"
+      />
+      <svg v-else-if="icon === 'billing'" class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
         <path stroke-linecap="round" stroke-linejoin="round" d="M9 14l6-6m-5.5.5h.01m4.99 5h.01M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16l3.5-2 3.5 2 3.5-2 3.5 2z" />
       </svg>
       <svg v-else-if="icon === 'database'" class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75">
@@ -48,35 +70,88 @@ defineProps({
 
 <style scoped>
 .settings-module-card {
-  @apply flex items-start gap-4 p-5 rounded-2xl border transition-all duration-200;
-  background-color: var(--surface-card);
-  border-color: var(--border-card);
-  box-shadow: var(--shadow-card);
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1.25rem;
+  border-radius: var(--go-radius-lg);
+  border: 1px solid var(--go-border);
+  background: var(--go-surface);
+  box-shadow: var(--tech-shadow-panel);
   color: inherit;
   text-decoration: none;
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
 }
 
 .settings-module-card:hover {
-  @apply border-primary/25;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+  border-color: color-mix(in srgb, var(--go-primary) 28%, var(--go-border));
+  box-shadow: 0 12px 28px rgba(22, 119, 255, 0.1);
   transform: translateY(-1px);
 }
 
 .settings-module-card__icon {
-  @apply w-14 h-14 rounded-xl flex items-center justify-center shrink-0 text-primary;
-  background: linear-gradient(135deg, rgba(255, 0, 128, 0.08), rgba(255, 0, 128, 0.02));
-  border: 1px solid rgba(255, 0, 128, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  height: 3.5rem;
+  flex-shrink: 0;
+  border-radius: var(--go-radius);
+  color: var(--go-primary-deep);
+  background: color-mix(in srgb, var(--go-primary) 10%, white);
+  border: 1px solid color-mix(in srgb, var(--go-primary) 22%, var(--go-border));
+}
+
+.settings-module-card__icon--smartolt {
+  background: #fff;
+  border-color: var(--go-border);
+}
+
+.settings-module-card__icon--router {
+  background: #fff;
+  border-color: var(--go-border);
+}
+
+.settings-module-card__logo {
+  width: 2.5rem;
+  height: 2.5rem;
+  object-fit: contain;
+}
+
+.settings-module-card__logo--router {
+  width: 3rem;
+  height: 3rem;
+  background: #fff;
+  border-radius: 0.25rem;
 }
 
 .settings-module-card__title {
-  @apply text-base font-bold text-slate-900 mb-1 group-hover:text-primary transition-colors;
+  margin: 0 0 0.25rem;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--go-text);
+  transition: color 0.2s;
+}
+
+.settings-module-card:hover .settings-module-card__title {
+  color: var(--go-primary-deep);
 }
 
 .settings-module-card__desc {
-  @apply text-sm text-slate-500 leading-snug;
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--go-text-muted);
 }
 
 .settings-module-card__arrow {
-  @apply text-slate-300 group-hover:text-primary shrink-0 mt-1 transition-colors;
+  flex-shrink: 0;
+  margin-top: 0.25rem;
+  color: var(--go-border-strong);
+  transition: color 0.2s;
+}
+
+.settings-module-card:hover .settings-module-card__arrow {
+  color: var(--go-primary);
 }
 </style>
