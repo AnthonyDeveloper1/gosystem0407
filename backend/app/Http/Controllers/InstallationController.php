@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Client;
 use App\Models\Installation;
+use App\Models\InstallationTechnicianRequest;
 use App\Services\ClientOperationalCleanupService;
+use App\Services\InstallationClaimService;
 use App\Services\InstallationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,12 +19,73 @@ class InstallationController extends Controller
 
     public function __construct(
         private readonly InstallationService $service,
+        private readonly InstallationClaimService $claimService,
         private readonly ClientOperationalCleanupService $cleanup,
     ) {}
 
     public function summary(Request $request): JsonResponse
     {
         return response()->json(['data' => $this->service->summary($request->user())]);
+    }
+
+    public function technicianRequestsPending(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        try {
+            $data = $this->claimService->listPendingForOffice($validated);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function approveTechnicianRequest(
+        Request $request,
+        InstallationTechnicianRequest $installationTechnicianRequest,
+    ): JsonResponse {
+        try {
+            $data = $this->claimService->approveRequest(
+                $installationTechnicianRequest,
+                $request->user(),
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Solicitud aprobada. La OT quedó asignada al técnico.',
+            'data'    => $data,
+        ]);
+    }
+
+    public function rejectTechnicianRequest(
+        Request $request,
+        InstallationTechnicianRequest $installationTechnicianRequest,
+    ): JsonResponse {
+        $validated = $request->validate([
+            'review_note' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        try {
+            $data = $this->claimService->rejectRequest(
+                $installationTechnicianRequest,
+                $request->user(),
+                $validated['review_note'] ?? null,
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Solicitud rechazada.',
+            'data'    => $data,
+        ]);
     }
 
     public function show(Request $request, Client $client): JsonResponse

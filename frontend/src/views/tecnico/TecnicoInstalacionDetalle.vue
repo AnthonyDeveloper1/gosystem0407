@@ -4,6 +4,7 @@ import { useRoute, RouterLink } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import SectionCard from '@/components/ui/SectionCard.vue'
 import IconBtn from '@/components/ui/IconBtn.vue'
+import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import tecnicoApi from '@/services/tecnico'
 
 const route = useRoute()
@@ -280,7 +281,7 @@ onMounted(load)
         <div class="absolute inset-0 bg-black/40" @click="showObserveModal = false" />
         <div class="relative bg-white rounded-xl shadow-xl w-full max-w-md p-5">
           <h3 class="text-base font-semibold text-gray-900 mb-1">Observar instalación</h3>
-          <p class="text-xs text-gray-500 mb-3">{{ detail?.codigo }}</p>
+          <p class="text-xs text-gray-500 mb-3"><InstallationCodeBadge :codigo="detail?.codigo" :ot-code="detail?.ot_code" /></p>
           <label class="block text-xs font-medium text-gray-600 mb-1">Motivo de observación técnica *</label>
           <textarea
             v-model="observeMotivo"
@@ -301,7 +302,7 @@ onMounted(load)
         <div class="absolute inset-0 bg-black/40" @click="showFinalizeModal = false" />
         <div class="relative bg-white rounded-xl shadow-xl w-full max-w-md p-5">
           <h3 class="text-base font-semibold text-gray-900 mb-1">Finalizar instalación</h3>
-          <p class="text-xs text-gray-500 mb-3">{{ detail?.codigo }}</p>
+          <p class="text-xs text-gray-500 mb-3"><InstallationCodeBadge :codigo="detail?.codigo" :ot-code="detail?.ot_code" /></p>
           <label class="block text-xs font-medium text-gray-600 mb-1">Observación final (opcional)</label>
           <textarea
             v-model="finalizeComentario"

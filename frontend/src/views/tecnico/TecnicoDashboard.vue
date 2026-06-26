@@ -5,6 +5,7 @@ import tecnicoApi from '@/services/tecnico'
 import clientsApi from '@/services/clients'
 import { useAuthStore } from '@/store/auth'
 import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
+import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import { formatDateLima } from '@/utils/dateFormat'
 
 const auth = useAuthStore()
@@ -252,8 +253,8 @@ onMounted(load)
             <RouterLink :to="`/tecnico/instalaciones/${row.id}/atender`" class="tecnico-dash__recent-item">
               <div class="tecnico-dash__recent-item-main">
                 <p class="tecnico-dash__recent-name">{{ row.nombre_razon_social }}</p>
-                <p class="tecnico-dash__recent-meta">
-                  {{ row.codigo ?? `#${row.id}` }}
+                <p class="tecnico-dash__recent-meta flex flex-wrap items-center gap-1">
+                  <InstallationCodeBadge :codigo="row.codigo ?? `#${row.id}`" :ot-code="row.ot_code" />
                   <span v-if="row.plan"> · {{ row.plan }}</span>
                 </p>
               </div>

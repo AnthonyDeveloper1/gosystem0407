@@ -9,6 +9,7 @@ use App\Models\Prospect;
 use App\Models\SupportTicket;
 use App\Models\User;
 use App\Support\CrmWhatsappPhoneValidator;
+use App\Support\InstallationCode;
 use App\Support\MessageTemplateRenderer;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -684,7 +685,8 @@ class WhatsappEventService
             '{FECHA_INSTALACION}'     => $fechaInstalacion,
             '{TURNO_INSTALACION}'     => Installation::turnoLabel($installation->turno_instalacion),
             '{TECNICO_NOMBRE}'        => (string) ($tecnico?->name ?? 'Por asignar'),
-            '{ORDEN_INSTALACION_ID}'  => 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT),
+            '{ORDEN_INSTALACION_ID}'  => $installation->ot_code
+                ?? InstallationCode::legacyClientCode($client),
             '{EMPRESA}'               => (string) config('services.whatsapp.company_name', 'GO! Fibra Óptica'),
             '{SOPORTE_WA}'            => (string) $supportPhone,
         ];

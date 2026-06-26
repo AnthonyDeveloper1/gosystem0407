@@ -14,6 +14,7 @@ use App\Services\ClientPreAltaService;
 use App\Services\IpPoolService;
 use App\Services\ProspectService;
 use App\Support\InstallationBucket;
+use App\Support\InstallationCode;
 use App\Support\InstallationPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -299,9 +300,12 @@ class ClientController extends Controller
             ->latest('id')
             ->first();
 
+        $codes = InstallationCode::resolveForClient($installation, $client);
+
         return [
             'id'                  => $client->id,
-            'codigo'              => 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT),
+            'codigo'              => $codes['codigo'],
+            'ot_code'             => $codes['ot_code'],
             'nombre_razon_social' => trim($client->nombres . ' ' . ($client->apellidos ?? '')),
             'tipo_documento'      => $client->tipo_documento,
             'documento'           => $client->dni,

@@ -116,6 +116,11 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('clients/{client}/evidence', [ClientEvidenceController::class, 'store']);
 
         Route::get('instalaciones/summary', [InstallationController::class, 'summary']);
+        Route::middleware('role:admin,supervisor,atencion_cliente')->group(function () {
+            Route::get('instalaciones/solicitudes-tecnicos', [InstallationController::class, 'technicianRequestsPending']);
+            Route::post('instalaciones/solicitudes-tecnicos/{installationTechnicianRequest}/aprobar', [InstallationController::class, 'approveTechnicianRequest']);
+            Route::post('instalaciones/solicitudes-tecnicos/{installationTechnicianRequest}/rechazar', [InstallationController::class, 'rejectTechnicianRequest']);
+        });
         Route::get('instalaciones/{client}', [InstallationController::class, 'show']);
         Route::post('instalaciones/{client}/programar', [InstallationController::class, 'programar'])
             ->middleware('role:admin,supervisor,atencion_cliente');

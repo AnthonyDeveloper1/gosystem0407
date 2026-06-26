@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
+import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import tecnicoApi from '@/services/tecnico'
 import profileApi from '@/services/profile'
 import { useAuthStore } from '@/store/auth'
@@ -456,7 +457,10 @@ onMounted(loadProfile)
             <ul class="space-y-2">
               <li v-for="item in instalacionesHistorial" :key="item.id" class="text-sm rounded-xl bg-gray-50 px-3 py-2">
                 <p class="font-medium text-gray-900">{{ item.cliente }}</p>
-                <p class="text-[11px] text-gray-500">{{ item.codigo ?? `#${item.client_id}` }} · {{ item.plan ?? '—' }}</p>
+                <p class="text-[11px] text-gray-500 flex flex-wrap items-center gap-1">
+                  <InstallationCodeBadge :codigo="item.codigo ?? `#${item.client_id}`" :ot-code="item.ot_code" />
+                  <span>· {{ item.plan ?? '—' }}</span>
+                </p>
               </li>
             </ul>
           </div>

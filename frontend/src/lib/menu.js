@@ -42,7 +42,7 @@ export const OFFICE_MENU = [
     icon: 'wrench',
     roles: ['admin', 'supervisor', 'atencion_cliente'],
     children: [
-      { label: 'Solicitudes', to: '/instalaciones' },
+      { label: 'Pendientes', to: '/instalaciones' },
       { label: 'Programadas', to: '/instalaciones/programadas' },
       { label: 'Asignadas', to: '/instalaciones/asignadas' },
       { label: 'En proceso', to: '/instalaciones/en-proceso' },

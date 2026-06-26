@@ -72,6 +72,18 @@ export default {
     return api.post(`/instalaciones/${clientId}/finalizar-campo`, payload)
   },
 
+  technicianRequestsPending(params = {}) {
+    return api.get('/instalaciones/solicitudes-tecnicos', { params })
+  },
+
+  approveTechnicianRequest(requestId) {
+    return api.post(`/instalaciones/solicitudes-tecnicos/${requestId}/aprobar`)
+  },
+
+  rejectTechnicianRequest(requestId, payload = {}) {
+    return api.post(`/instalaciones/solicitudes-tecnicos/${requestId}/rechazar`, payload)
+  },
+
   eliminar(clientId) {
     return api.delete(`/instalaciones/${clientId}`)
   },

@@ -6,6 +6,7 @@ use App\Models\Client;
 use App\Models\Installation;
 use App\Models\User;
 use App\Support\InstallationBucket;
+use App\Support\InstallationCode;
 use App\Support\InstallationPresenter;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
@@ -36,29 +37,27 @@ class InstallationService
             ];
         }
 
-        $clients = Client::query()
-            ->with(['installations' => fn ($q) => $q->latest('id')->limit(1)])
+        $solicitudes = Client::query()
+            ->with([
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+            ])
             ->whereIn('estado', ['pendiente_instalacion', 'programada', 'en_proceso', 'instalada'])
             ->whereHas('installations', function ($q) {
                 $q->whereNotIn('estado', ['finalizado', 'completado', 'observado']);
             })
             ->orderByDesc('created_at')
-            ->limit(10)
-            ->get();
-
-        $pendientes = Client::query()
-            ->whereHas('installations', fn ($q) => $q->where('estado', 'pendiente'))
-            ->whereIn('estado', ['pendiente_instalacion', 'programada'])
-            ->count();
-
-        $enProceso = Client::query()
-            ->whereHas('installations', fn ($q) => $q->whereIn('estado', ['en_camino', 'en_proceso']))
-            ->whereIn('estado', ['programada', 'en_proceso', 'instalada'])
-            ->count();
+            ->get()
+            ->filter(fn (Client $c) => InstallationBucket::matches(
+                $c,
+                $c->installations->first(),
+                'solicitudes',
+            ))
+            ->values();
 
         return [
-            'pendientes_count' => $pendientes + $enProceso,
-            'items'            => $clients->map(fn (Client $c) => $this->formatListItem($c))->values(),
+            'pendientes_count' => $solicitudes->count(),
+            'items'            => $solicitudes->take(10)->map(fn (Client $c) => $this->formatListItem($c))->values(),
         ];
     }
 
@@ -846,9 +845,12 @@ class InstallationService
     {
         $installation = $client->installations->first();
 
+        $codes = InstallationCode::resolveForClient($installation, $client);
+
         return [
             'id'                  => $client->id,
-            'codigo'              => 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT),
+            'codigo'              => $codes['codigo'],
+            'ot_code'             => $codes['ot_code'],
             'nombre_razon_social' => $this->resolveClientFullName($client),
             'documento'           => $client->dni,
             'estado'              => $client->estado,
@@ -860,6 +862,19 @@ class InstallationService
             'hora_inicio'         => $installation && $installation->hora_inicio
                 ? substr((string) $installation->hora_inicio, 0, 5)
                 : null,
+            'tecnico_id'          => $installation?->tecnico_id,
+            'tecnico'             => $installation?->tecnico ? [
+                'id'   => $installation->tecnico->id,
+                'name' => $installation->tecnico->name,
+            ] : null,
+            'installation'        => $installation ? [
+                'id'       => $installation->id,
+                'estado'   => $installation->estado,
+                'tecnico'  => $installation->tecnico ? [
+                    'id'   => $installation->tecnico->id,
+                    'name' => $installation->tecnico->name,
+                ] : null,
+            ] : null,
         ];
     }
 
@@ -869,9 +884,12 @@ class InstallationService
         $wizard = $installation?->wizard_data ?? [];
         $installationPayload = InstallationPresenter::embed($installation);
 
+        $codes = InstallationCode::resolveForClient($installation, $client);
+
         return [
             'id'                  => $client->id,
-            'codigo'              => 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT),
+            'codigo'              => $codes['codigo'],
+            'ot_code'             => $codes['ot_code'],
             'nombre_razon_social' => $this->resolveClientFullName($client),
             'tipo_documento'      => $client->tipo_documento,
             'documento'           => $client->dni,

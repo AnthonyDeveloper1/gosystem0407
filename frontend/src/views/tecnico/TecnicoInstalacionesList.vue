@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import IconBtn from '@/components/ui/IconBtn.vue'
+import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import tecnicoApi from '@/services/tecnico'
 
 const loading = ref(true)
@@ -261,7 +262,10 @@ onMounted(load)
         <div class="absolute inset-0 bg-black/40" @click="showObserveModal = false" />
         <div class="relative bg-white rounded-xl shadow-xl w-full max-w-md p-5">
           <h3 class="text-base font-semibold text-gray-900 mb-1">Observar instalación</h3>
-          <p class="text-xs text-gray-500 mb-3">{{ activeRow?.cliente_nombre }} · {{ activeRow?.codigo }}</p>
+          <p class="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
+            {{ activeRow?.cliente_nombre }} ·
+            <InstallationCodeBadge :codigo="activeRow?.codigo" :ot-code="activeRow?.ot_code" />
+          </p>
           <label class="block text-xs font-medium text-gray-600 mb-1">Motivo de observación técnica *</label>
           <textarea
             v-model="observeMotivo"
@@ -282,7 +286,10 @@ onMounted(load)
         <div class="absolute inset-0 bg-black/40" @click="showFinalizeModal = false" />
         <div class="relative bg-white rounded-xl shadow-xl w-full max-w-md p-5">
           <h3 class="text-base font-semibold text-gray-900 mb-1">Finalizar instalación</h3>
-          <p class="text-xs text-gray-500 mb-3">{{ activeRow?.cliente_nombre }} · {{ activeRow?.codigo }}</p>
+          <p class="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
+            {{ activeRow?.cliente_nombre }} ·
+            <InstallationCodeBadge :codigo="activeRow?.codigo" :ot-code="activeRow?.ot_code" />
+          </p>
           <label class="block text-xs font-medium text-gray-600 mb-1">Observación final (opcional)</label>
           <textarea
             v-model="finalizeComentario"

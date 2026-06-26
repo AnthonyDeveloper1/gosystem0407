@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Installation extends Model
 {
@@ -17,6 +19,7 @@ class Installation extends Model
     public const ESTADOS_ALTA_CLIENTE_ACTIVO = ['finalizado', 'completado'];
 
     protected $fillable = [
+        'ot_code',
         'client_id',
         'user_id',
         'tecnico_id',
@@ -66,6 +69,23 @@ class Installation extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        static::created(function (Installation $installation) {
+            if (filled($installation->ot_code)) {
+                return;
+            }
+
+            $installation->forceFill([
+                'ot_code' => sprintf(
+                    'OT-%d-%s',
+                    ($installation->created_at ?? now())->year,
+                    str_pad((string) $installation->id, 6, '0', STR_PAD_LEFT),
+                ),
+            ])->saveQuietly();
+        });
+    }
+
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
@@ -84,6 +104,17 @@ class Installation extends Model
     public function finalizedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'finalized_by_id');
+    }
+
+    public function technicianRequests(): HasMany
+    {
+        return $this->hasMany(InstallationTechnicianRequest::class);
+    }
+
+    public function pendingTechnicianRequest(): HasOne
+    {
+        return $this->hasOne(InstallationTechnicianRequest::class)
+            ->where('status', InstallationTechnicianRequest::STATUS_PENDING);
     }
 
     public static function estadoOperativoLabel(?string $estado): string

@@ -40,6 +40,7 @@ class InstallationPresenter
 
         return [
             'id'                        => $installation->id,
+            'ot_code'                   => $installation->ot_code,
             'fecha'                     => $installation->fechaProgramada()?->toDateString(),
             'fecha_programada'          => $installation->fechaProgramada()?->toDateString(),
             'turno'                     => $installation->turno_instalacion,

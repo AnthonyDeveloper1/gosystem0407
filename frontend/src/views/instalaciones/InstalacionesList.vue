@@ -4,6 +4,8 @@ import { useRoute, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import InstallationActionsMenu from '@/components/instalaciones/InstallationActionsMenu.vue'
 import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
+import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
+import InstalacionesSolicitudesTecnicos from '@/components/instalaciones/InstalacionesSolicitudesTecnicos.vue'
 import installationsApi from '@/services/installations'
 import api from '@/services/api'
 import { useAuthStore } from '@/store/auth'
@@ -23,6 +25,17 @@ const auth = useAuthStore()
 const tecnicoMode = computed(() => Boolean(route.meta.tecnicoMode))
 const activeBucket = computed(() => (tecnicoMode.value ? 'solicitudes' : resolveInstallationBucket(route)))
 const bucketMeta = computed(() => INSTALLATION_BUCKETS[activeBucket.value] ?? INSTALLATION_BUCKETS.solicitudes)
+const isPendientesTray = computed(() => !tecnicoMode.value && activeBucket.value === 'solicitudes')
+const pageTitle = computed(() => {
+  if (tecnicoMode.value) return 'Mis instalaciones'
+  if (isPendientesTray.value) return 'Pendientes de instalación'
+  return bucketMeta.value.title
+})
+const pageSubtitle = computed(() => {
+  if (tecnicoMode.value) return 'Módulo central de instalaciones filtrado por tus asignaciones.'
+  if (isPendientesTray.value) return 'Instalaciones por asignar y solicitudes de técnicos por aprobar.'
+  return bucketMeta.value.subtitle
+})
 const listBasePath = computed(() => (tecnicoMode.value ? '/tecnico/instalaciones' : '/instalaciones'))
 const canAdminPurge = computed(() => !tecnicoMode.value && (auth.isAdmin || auth.isSupervisor))
 const DELETE_ALL_PHRASE = 'ELIMINAR TODO'
@@ -106,6 +119,37 @@ function estadoTone(row) {
 function isOperativo(row) {
   const e = displayEstado(row)
   return e === 'Pendiente' || e === 'Programada'
+}
+
+function hasAssignedTechnician(row) {
+  return Boolean(row.installation?.tecnico?.id ?? row.installation?.tecnico_id ?? row.tecnico_id)
+}
+
+function summaryItemAsRow(item) {
+  return {
+    id: item.id,
+    codigo: item.codigo,
+    ot_code: item.ot_code,
+    nombre_razon_social: item.nombre_razon_social,
+    estado: item.estado,
+    installation: {
+      estado: item.installation_estado ?? item.installation?.estado,
+      fecha_programada: item.programada,
+      hora_inicio: item.hora_inicio,
+      tecnico: item.tecnico ?? item.installation?.tecnico ?? null,
+      tecnico_id: item.tecnico_id ?? item.installation?.tecnico?.id ?? null,
+    },
+  }
+}
+
+function canTechnicianStart(row) {
+  return tecnicoMode.value && isOperativo(row) && hasAssignedTechnician(row)
+}
+
+function primaryActionLabel(row) {
+  if (canTechnicianStart(row)) return 'Iniciar'
+  if (tecnicoMode.value) return 'Continuar'
+  return 'Ver detalle'
 }
 
 function isCompletedInstallation(row) {
@@ -258,7 +302,7 @@ const filteredRows = computed(() => {
   return rows.value.filter((row) => {
     if (!tecnicoMode.value && !matchesInstallationBucket(row, activeBucket.value)) return false
     if (q) {
-      const haystack = [row.nombre_razon_social, row.documento, row.telefono_1, row.codigo].join(' ').toLowerCase()
+      const haystack = [row.nombre_razon_social, row.documento, row.telefono_1, row.codigo, row.ot_code, row.installation?.ot_code].join(' ').toLowerCase()
       if (!haystack.includes(q)) return false
     }
     if (filterTecnico.value && row.installation?.tecnico?.name !== filterTecnico.value) return false
@@ -267,6 +311,10 @@ const filteredRows = computed(() => {
     return true
   })
 })
+
+const pendingWithoutTechnicianRows = computed(() =>
+  filteredRows.value.filter((row) => !hasAssignedTechnician(row)),
+)
 
 const stats = computed(() => {
   const base = filteredRows.value
@@ -374,9 +422,17 @@ function resetActionForms(row) {
   cancelarForm.motivo = ''
 }
 
+function goToAtender(row) {
+  router.push(`${listBasePath.value}/${row.id}/atender`)
+}
+
 function openAction(type, row) {
   if (type === 'atender') {
-    iniciarInstalacion(row)
+    if (canTechnicianStart(row)) {
+      iniciarInstalacion(row)
+    } else {
+      goToAtender(row)
+    }
     return
   }
   if (tecnicoMode.value && type === 'ficha') {
@@ -395,11 +451,15 @@ async function iniciarInstalacion(row) {
   error.value = ''
   actionLoading.value = true
   try {
+    if (!tecnicoMode.value) {
+      goToAtender(row)
+      return
+    }
     const instEstado = row.installation?.estado
-    if (!tecnicoMode.value || !['finalizado', 'completado'].includes(instEstado)) {
+    if (!['finalizado', 'completado'].includes(instEstado)) {
       await installationsApi.iniciar(row.id)
     }
-    router.push(`${listBasePath.value}/${row.id}/atender`)
+    goToAtender(row)
   } catch (e) {
     goToast.apiError(e, 'No se pudo iniciar la instalación.')
   } finally {
@@ -571,10 +631,8 @@ watch(
   <div class="page-content" data-module="app">
     <ModuleHeader
       :eyebrow="tecnicoMode ? 'Portal técnico' : 'Instalaciones'"
-      :title="tecnicoMode ? 'Mis instalaciones' : bucketMeta.title"
-      :subtitle="tecnicoMode
-        ? 'Módulo central de instalaciones filtrado por tus asignaciones.'
-        : bucketMeta.subtitle"
+      :title="pageTitle"
+      :subtitle="pageSubtitle"
     >
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="router.push(tecnicoMode ? '/tecnico/inicio' : '/dashboard')">
@@ -598,39 +656,73 @@ watch(
 
     <div v-if="error" class="alert-error">{{ error }}</div>
 
-    <div
-      v-if="!tecnicoMode && activeBucket === 'solicitudes' && pendingSummary.pendientes_count > 0"
-      class="mb-4 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div class="flex items-center gap-2">
-          <span class="inline-flex items-center justify-center min-w-[1.5rem] h-6 px-1.5 rounded-lg bg-primary text-white text-xs font-bold">
-            {{ pendingSummary.pendientes_count }}
-          </span>
-          <p class="text-sm font-semibold text-gray-900">Instalaciones pendientes</p>
-        </div>
+    <template v-if="isPendientesTray">
+      <div v-show="showFilters" class="filters-bar mb-3">
+        <input v-model="search" type="search" class="input !py-1.5" placeholder="Buscar OT, cliente o dirección…" />
+        <select v-model="filterTecnologia" class="input !py-1.5 lg:max-w-[140px]">
+          <option value="">Tecnología</option>
+          <option value="pppoe">PPPoE</option>
+          <option value="simple_queue">SimpleQ</option>
+        </select>
+        <button type="button" class="btn-secondary !text-xs" @click="clearFilters">Limpiar</button>
       </div>
-      <div class="space-y-2">
-        <div
-          v-for="item in pendingSummary.items.slice(0, 5)"
-          :key="item.id"
-          class="flex flex-wrap items-center justify-between gap-2 text-sm bg-white/70 rounded-lg px-3 py-2 border border-amber-100"
-        >
-          <div class="min-w-0">
-            <p class="font-medium text-gray-900 truncate">{{ item.nombre_razon_social }}</p>
-            <p class="text-[11px] text-gray-500">
-              {{ item.codigo }}
-              <span v-if="item.programada"> · Programada {{ item.programada }}{{ item.hora_inicio ? ` ${item.hora_inicio}` : '' }}</span>
-              <span v-else> · Sin fecha programada</span>
-            </p>
-          </div>
-          <button type="button" class="btn-primary !text-xs !py-1.5 !px-3 shrink-0" @click="iniciarInstalacion(item)">
-            Iniciar
-          </button>
-        </div>
-      </div>
-    </div>
 
+      <div class="inst-pendientes-tray">
+        <div class="inst-pendientes-tray__grid">
+          <InstalacionesSolicitudesTecnicos
+            embedded
+            class="inst-pendientes-tray__col inst-pendientes-tray__col--tech"
+            @changed="load"
+          />
+
+          <section class="inst-pendientes-panel inst-pendientes-tray__col inst-pendientes-tray__col--assign">
+            <header class="inst-pendientes-panel__head">
+              <div class="inst-pendientes-panel__head-main">
+                <h2 class="inst-pendientes-panel__title">Instalaciones pendientes de asignación</h2>
+                <span class="inst-pendientes-panel__count">{{ pendingWithoutTechnicianRows.length }}</span>
+              </div>
+            </header>
+
+            <div class="inst-pendientes-panel__body">
+              <div v-if="loading" class="inst-pendientes-panel__empty">Cargando instalaciones…</div>
+
+              <div v-else-if="!pendingWithoutTechnicianRows.length" class="inst-pendientes-panel__empty">
+                No hay instalaciones pendientes sin técnico asignado.
+              </div>
+
+              <ul v-else class="inst-pendientes-panel__list">
+                <li
+                  v-for="row in pendingWithoutTechnicianRows"
+                  :key="row.id"
+                  class="inst-pendientes-assign-card"
+                >
+                  <div class="inst-pendientes-assign-card__head">
+                    <InstallationCodeBadge :codigo="row.codigo" :ot-code="row.ot_code ?? row.installation?.ot_code" />
+                    <InstallationStatusBadge :label="displayEstado(row)" />
+                  </div>
+                  <p class="inst-pendientes-assign-card__client">{{ row.nombre_razon_social || '—' }}</p>
+                  <p class="inst-pendientes-assign-card__meta">
+                    <span>{{ formatProgramada(row) }}</span>
+                  </p>
+                  <p class="inst-pendientes-assign-card__address">{{ formatDireccion(row.direccion) }}</p>
+                  <div class="inst-pendientes-assign-card__actions">
+                    <button
+                      type="button"
+                      class="btn-primary !text-xs !py-1 !px-2.5"
+                      @click="goToAtender(row)"
+                    >
+                      Ver detalle
+                    </button>
+                  </div>
+                </li>
+              </ul>
+            </div>
+          </section>
+        </div>
+      </div>
+    </template>
+
+    <template v-else>
     <div class="stat-cards">
       <div class="stat-card"><p class="text-lg font-bold text-gray-900">{{ stats.total }}</p><p class="text-[11px] text-gray-500">Total</p></div>
       <div class="stat-card"><p class="text-lg font-bold text-amber-600">{{ stats.pendientes }}</p><p class="text-[11px] text-gray-500">Pendientes</p></div>
@@ -711,7 +803,7 @@ watch(
           <thead>
             <tr>
               <th class="w-8" title="Seleccionar">Sel.</th>
-              <th>Código</th>
+              <th>OT</th>
               <th>Cliente</th>
               <th>Doc.</th>
               <th>Plan</th>
@@ -739,7 +831,7 @@ watch(
                   @change="selectRow(row.id)"
                 />
               </td>
-              <td class="font-mono text-xs text-gray-600">{{ row.codigo ?? '—' }}</td>
+              <td><InstallationCodeBadge :codigo="row.codigo" :ot-code="row.ot_code ?? row.installation?.ot_code" /></td>
               <td class="font-medium whitespace-nowrap max-w-[140px] truncate" :title="row.nombre_razon_social">{{ row.nombre_razon_social || '—' }}</td>
               <td class="text-xs whitespace-nowrap">{{ formatDoc(row) }}</td>
               <td class="text-xs max-w-[100px] truncate" :title="row.plan?.nombre">{{ row.plan?.nombre ?? '—' }}</td>
@@ -755,13 +847,13 @@ watch(
               <td>
                 <div class="flex flex-col items-start gap-1">
                   <button
-                    v-if="isOperativo(row)"
+                    v-if="isOperativo(row) || (!tecnicoMode && ['En camino', 'En proceso', 'Observado'].includes(displayEstado(row)))"
                     type="button"
                     class="btn-primary !text-[10px] !py-1 !px-2 whitespace-nowrap"
                     :disabled="actionLoading"
-                    @click="iniciarInstalacion(row)"
+                    @click="canTechnicianStart(row) ? iniciarInstalacion(row) : goToAtender(row)"
                   >
-                    Atender
+                    {{ primaryActionLabel(row) }}
                   </button>
                   <button
                     v-if="canAdminPurge"
@@ -780,6 +872,7 @@ watch(
         </table>
       </div>
     </div>
+    </template>
 
     <!-- Modales -->
     <Teleport to="body">
@@ -787,7 +880,7 @@ watch(
         <div class="bg-white rounded-2xl shadow-xl border border-gray-100 w-full max-w-lg max-h-[90vh] overflow-y-auto">
           <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between sticky top-0 bg-white z-10">
             <div>
-              <p class="text-[11px] text-gray-400 font-mono">{{ modal.row.codigo }}</p>
+              <p class="text-[11px] text-gray-400"><InstallationCodeBadge :codigo="modal.row.codigo" :ot-code="modal.row.ot_code ?? modal.row.installation?.ot_code" /></p>
               <h3 class="text-sm font-bold text-gray-900">
                 <template v-if="modal.type === 'ficha'">Ficha de pre-instalación</template>
                 <template v-else-if="modal.type === 'atender'">Atender caso — Pre-instalación</template>
@@ -822,8 +915,14 @@ watch(
               <div><span class="text-gray-500 text-xs block">Costo ref.</span><p>{{ formatMoney(modal.row.precio_referencia) }}</p></div>
             </div>
             <p class="text-[11px] text-gray-400 pt-2 border-t border-gray-100">Gestión interna · sin activación en MikroTik.</p>
-            <div v-if="isOperativo(modal.row)" class="flex flex-wrap gap-2 pt-1">
-              <button type="button" class="btn-primary !text-xs" @click="iniciarInstalacion(modal.row)">Iniciar instalación</button>
+            <div v-if="isOperativo(modal.row) || (!tecnicoMode && ['En camino', 'En proceso', 'Observado'].includes(displayEstado(modal.row)))" class="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                class="btn-primary !text-xs"
+                @click="canTechnicianStart(modal.row) ? iniciarInstalacion(modal.row) : goToAtender(modal.row)"
+              >
+                {{ canTechnicianStart(modal.row) ? 'Iniciar instalación' : 'Ver detalle' }}
+              </button>
               <button type="button" class="btn-secondary !text-xs" @click="openAction('reprogramar', modal.row)">Reprogramar</button>
             </div>
           </div>
@@ -929,7 +1028,7 @@ watch(
             <div class="inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-1.5 text-xs">
               <span class="font-semibold text-gray-900">{{ modal.row.nombre_razon_social }}</span>
               <span class="text-gray-300">·</span>
-              <span class="font-mono text-gray-500">{{ modal.row.codigo }}</span>
+              <InstallationCodeBadge :codigo="modal.row.codigo" :ot-code="modal.row.ot_code ?? modal.row.installation?.ot_code" />
             </div>
 
             <p class="text-sm text-gray-700">
@@ -961,7 +1060,7 @@ watch(
             <div class="inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-1.5 text-xs">
               <span class="font-semibold text-gray-900">{{ modal.row.nombre_razon_social }}</span>
               <span class="text-gray-300">·</span>
-              <span class="font-mono text-gray-500">{{ modal.row.codigo }}</span>
+              <InstallationCodeBadge :codigo="modal.row.codigo" :ot-code="modal.row.ot_code ?? modal.row.installation?.ot_code" />
             </div>
             <p class="text-sm text-red-800 bg-red-50 border border-red-100 rounded-xl px-3 py-3">
               ¿Seguro que deseas eliminar esta instalación y el cliente asociado? Esta acción eliminará también el registro relacionado en ventas si existe.
@@ -999,7 +1098,7 @@ watch(
             <div class="inline-flex items-center gap-2 rounded-lg bg-gray-50 border border-gray-100 px-3 py-1.5 text-xs">
               <span class="font-semibold text-gray-900">{{ modal.row.nombre_razon_social }}</span>
               <span class="text-gray-300">·</span>
-              <span class="font-mono text-gray-500">{{ modal.row.codigo }}</span>
+              <InstallationCodeBadge :codigo="modal.row.codigo" :ot-code="modal.row.ot_code ?? modal.row.installation?.ot_code" />
             </div>
             <p class="text-sm text-red-700 bg-red-50 border border-red-100 rounded-xl px-3 py-3">
               Esta instalación ya está completada. Para retirar el servicio use
@@ -1063,5 +1162,142 @@ watch(
 .btn-danger {
   @apply inline-flex items-center justify-center rounded-xl bg-red-700 text-white font-semibold
     hover:bg-red-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.inst-pendientes-tray__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: stretch;
+}
+
+@media (min-width: 1024px) {
+  .inst-pendientes-tray__grid {
+    grid-template-columns: minmax(0, 65fr) minmax(0, 35fr);
+  }
+
+  .inst-pendientes-tray__col--assign {
+    order: 1;
+  }
+
+  .inst-pendientes-tray__col--tech {
+    order: 2;
+  }
+}
+
+.inst-pendientes-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  border: 1px solid var(--go-border, #e5e7eb);
+  border-radius: var(--go-radius-md, 0.5rem);
+  background: var(--go-surface, #fff);
+}
+
+.inst-pendientes-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--go-border, #e5e7eb);
+  background: var(--go-surface-soft, #f8fafc);
+}
+
+.inst-pendientes-panel__head-main {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.inst-pendientes-panel__title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--go-text, #111827);
+  line-height: 1.25;
+}
+
+.inst-pendientes-panel__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 0.35rem;
+  border-radius: 9999px;
+  background: var(--go-primary, #2563eb);
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 700;
+}
+
+.inst-pendientes-panel__body {
+  flex: 1;
+  min-height: 0;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+
+.inst-pendientes-panel__empty {
+  padding: 1.5rem 0.75rem;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: var(--go-text-muted, #6b7280);
+}
+
+.inst-pendientes-panel__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.inst-pendientes-assign-card {
+  padding: 0.5rem 0.625rem;
+  border: 1px solid var(--go-border, #e5e7eb);
+  border-radius: var(--go-radius-sm, 0.375rem);
+  background: #fff;
+}
+
+.inst-pendientes-assign-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  margin-bottom: 0.25rem;
+}
+
+.inst-pendientes-assign-card__client {
+  margin: 0 0 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--go-text, #111827);
+  line-height: 1.3;
+}
+
+.inst-pendientes-assign-card__meta {
+  margin: 0 0 0.25rem;
+  font-size: 0.6875rem;
+  color: var(--go-text-muted, #6b7280);
+}
+
+.inst-pendientes-assign-card__address {
+  margin: 0 0 0.5rem;
+  font-size: 0.6875rem;
+  line-height: 1.35;
+  color: var(--go-text-muted, #6b7280);
+}
+
+.inst-pendientes-assign-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.375rem;
 }
 </style>

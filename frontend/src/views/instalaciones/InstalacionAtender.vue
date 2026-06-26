@@ -9,6 +9,7 @@ import LocationMapModal from '@/components/ui/LocationMapModal.vue'
 import installationsApi from '@/services/installations'
 import clientsApi from '@/services/clients'
 import InstallationSmartoltSection from '@/components/instalaciones/InstallationSmartoltSection.vue'
+import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import { useAuthStore } from '@/store/auth'
 import { useGoToast } from '@/composables/useGoToast'
 
@@ -373,7 +374,11 @@ onMounted(load)
         {{ tecnicoMode ? 'Mis instalaciones' : 'Instalaciones' }}
       </button>
       <span class="mx-1">/</span>
-      <span class="text-gray-600">Atender {{ data?.codigo ?? `#${clientId}` }}</span>
+      <span class="text-gray-600 inline-flex items-center gap-1.5">
+        Atender
+        <InstallationCodeBadge v-if="data?.codigo" :codigo="data.codigo" :ot-code="data.ot_code ?? data.installation?.ot_code" />
+        <template v-else>#{{ clientId }}</template>
+      </span>
     </nav>
 
     <ModuleHeader
@@ -761,7 +766,10 @@ onMounted(load)
         <div class="absolute inset-0 bg-black/40" @click="showObserveModal = false" />
         <div class="relative bg-white rounded-xl shadow-xl w-full max-w-md p-5">
           <h3 class="text-base font-semibold text-gray-900 mb-1">Observar instalación</h3>
-          <p class="text-xs text-gray-500 mb-3">{{ data?.nombre_razon_social }} · {{ data?.codigo }}</p>
+          <p class="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
+            {{ data?.nombre_razon_social }} ·
+            <InstallationCodeBadge :codigo="data?.codigo" :ot-code="data?.ot_code ?? data?.installation?.ot_code" />
+          </p>
           <label class="block text-xs font-medium text-gray-600 mb-1">Motivo de observación técnica *</label>
           <textarea
             v-model="observeMotivo"

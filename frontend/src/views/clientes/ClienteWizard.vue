@@ -11,7 +11,6 @@ import clientEvidenceApi from '@/services/clientEvidence'
 import billingApi from '@/services/billing'
 import settingsApi from '@/services/settings'
 import ventasApi from '@/services/ventas'
-import { useAuthStore } from '@/store/auth'
 import { useSettingsStore } from '@/store/settings'
 import InitialEvidenceCard from '@/components/clientes/InitialEvidenceCard.vue'
 import InheritedProspectEvidencePanel from '@/components/clientes/InheritedProspectEvidencePanel.vue'
@@ -21,7 +20,6 @@ import { useGoToast } from '@/composables/useGoToast'
 const goToast = useGoToast()
 const route = useRoute()
 const router = useRouter()
-const auth = useAuthStore()
 const settingsStore = useSettingsStore()
 
 const steps = [
@@ -85,19 +83,6 @@ const turnoOptions = [
   { value: 'todo_el_dia', label: 'Todo el día' },
 ]
 
-const prioridadOptions = [
-  { value: 'normal', label: 'Normal' },
-  { value: 'alta', label: 'Alta' },
-  { value: 'urgente', label: 'Urgente' },
-]
-
-const duracionOptions = [
-  { value: '', label: 'Sin estimar' },
-  { value: '2_horas', label: 'Normal' },
-  { value: 'dificil_sin_estimar', label: 'Difícil' },
-  { value: '3_horas', label: 'Muy difícil' },
-]
-
 const billingGlobal = ref(null)
 const availableIps = ref([])
 
@@ -132,10 +117,6 @@ const form = reactive({
   referencia_instalacion: '',
   observacion_instalacion: '',
 })
-
-const selectedTecnico = computed(() =>
-  catalog.tecnicos.find((t) => String(t.id) === String(form.tecnico_id)) ?? null,
-)
 
 const selectedTurnoLabel = computed(() =>
   turnoOptions.find((o) => o.value === form.turno_instalacion)?.label ?? 'Coordinar con cliente',
@@ -178,18 +159,72 @@ const billingGlobalDisplay = computed(() => {
   }
 })
 
-const showTecnicoWarning = computed(() => !form.tecnico_id)
-
-const canManualIpOverride = computed(() => auth.hasRole(['admin', 'supervisor']))
-const showManualIpOverride = ref(false)
 const copyNotice = ref('')
+
+const selectedPool = computed(() =>
+  catalog.pools.find((p) => String(p.id) === String(form.ip_pool_id)) ?? null,
+)
+
+const poolEstadoClass = {
+  activo: 'tech-badge tech-badge--success',
+  inactivo: 'tech-badge tech-badge--muted',
+}
+
+const ipAssignmentStatus = computed(() => {
+  if (selectedIp.value?.ip) {
+    return {
+      badge: 'IP seleccionada',
+      badgeClass: 'wizard-ip-status__badge--success',
+      detail: `IP asignada: ${selectedIp.value.ip}${selectedPool.value ? ` · Pool: ${selectedPool.value.nombre}` : ''}`,
+    }
+  }
+  if (selectedPool.value) {
+    return {
+      badge: 'Pool seleccionado',
+      badgeClass: 'wizard-ip-status__badge--warning',
+      detail: `Pool: ${selectedPool.value.nombre}`,
+    }
+  }
+  return {
+    badge: 'Pendiente de IP / Pool',
+    badgeClass: 'wizard-ip-status__badge--pending',
+    detail: 'La asignación automática por SmartOLT se implementará más adelante. Por ahora seleccione manualmente el pool y la IP para este cliente.',
+  }
+})
+
+function selectPool(pool) {
+  if (!pool?.id) return
+  form.ip_pool_id = String(pool.id)
+}
+
+function selectIp(ip) {
+  if (!ip?.id) return
+  form.ip_pool_address_id = String(ip.id)
+  ipSuggestMsg.value = ''
+  ipSuggestError.value = ''
+}
+
+function isPoolRowSelected(poolId) {
+  return String(form.ip_pool_id) === String(poolId)
+}
+
+function isIpRowSelected(ipId) {
+  return String(form.ip_pool_address_id) === String(ipId)
+}
+
+function poolMetric(pool, key) {
+  if (key === 'disponibles') return Number(pool.disponibles ?? pool.disponibles_count ?? 0)
+  if (key === 'ocupadas') return Number(pool.ocupadas ?? pool.ocupadas_count ?? 0)
+  if (key === 'reservadas') return Number(pool.reservadas ?? pool.reservadas_count ?? 0)
+  return 0
+}
 
 const connectionSummary = computed(() => ({
   plan: selectedPlan.value?.nombre ?? '—',
   router: selectedRouter.value?.name ?? 'Pendiente / por mapeo PON',
-  pool: 'Pendiente',
-  ip: 'Pendiente',
-  estado: 'Preparado',
+  pool: selectedPool.value?.nombre ?? 'Pendiente',
+  ip: selectedIp.value?.ip ?? 'Pendiente',
+  estado: selectedIp.value?.ip ? 'IP reservada' : (selectedPool.value ? 'Pool seleccionado' : 'Preparado'),
 }))
 
 function randomPassword(len = 10) {
@@ -687,10 +722,8 @@ async function savePreAlta() {
       ...form,
       mikrotik_router_id: Number(form.mikrotik_router_id),
       pppoe_plan_id: Number(form.pppoe_plan_id),
-      ip_pool_id: showManualIpOverride.value && form.ip_pool_id ? Number(form.ip_pool_id) : null,
-      ip_pool_address_id: showManualIpOverride.value && form.ip_pool_address_id
-        ? Number(form.ip_pool_address_id)
-        : null,
+      ip_pool_id: form.ip_pool_id ? Number(form.ip_pool_id) : null,
+      ip_pool_address_id: form.ip_pool_address_id ? Number(form.ip_pool_address_id) : null,
       latitud: form.latitud ? parseFloat(form.latitud) : null,
       longitud: form.longitud ? parseFloat(form.longitud) : null,
       fecha_programada_instalacion: form.fecha_programada_instalacion || null,
@@ -1113,7 +1146,7 @@ watch(
           </p>
           <div class="form-grid-2">
             <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">Fecha programada (opcional)</label>
+              <label class="block text-xs font-medium text-gray-600 mb-1">Fecha programada</label>
               <input v-model="form.fecha_programada_instalacion" type="date" class="input !py-2 !text-sm" />
               <p
                 v-if="isFromProspect && prospectPrefillData?.fecha_tentativa_instalacion"
@@ -1137,142 +1170,172 @@ watch(
               </p>
             </div>
           </div>
-          <div class="form-grid-2">
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">Técnico asignado</label>
-              <select v-model="form.tecnico_id" class="input !py-2 !text-sm">
-                <option value="">— Sin asignar —</option>
-                <option v-for="t in catalog.tecnicos" :key="t.id" :value="String(t.id)">{{ t.name }}</option>
-              </select>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">Prioridad</label>
-              <select v-model="form.prioridad_instalacion" class="input !py-2 !text-sm">
-                <option v-for="opt in prioridadOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-              </select>
-            </div>
-          </div>
-          <p
-            v-if="showTecnicoWarning"
-            class="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2"
-          >
-            Sin técnico asignado. Esta instalación no aparecerá en el portal técnico hasta asignarla.
+          <p class="text-[11px] text-sky-800 bg-sky-50 border border-sky-100 rounded-lg px-2.5 py-2">
+            La instalación se registrará sin técnico asignado. La asignación se realizará después desde el módulo de instalaciones o podrá quedar disponible para solicitud técnica.
           </p>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Duración estimada interna</label>
-            <select v-model="form.duracion_estimada_instalacion" class="input !py-2 !text-sm">
-              <option v-for="opt in duracionOptions" :key="opt.value || 'none'" :value="opt.value">{{ opt.label }}</option>
-            </select>
-            <p class="text-[11px] text-gray-400 mt-0.5">Complejidad interna. No se envía al cliente.</p>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Referencia para llegar</label>
-            <textarea
-              v-model="form.referencia_instalacion"
-              rows="2"
-              class="input resize-none !text-sm"
-              placeholder="Casa azul, frente al colegio, llamar antes, tercer piso..."
-            />
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Observación para técnico</label>
-            <textarea
-              v-model="form.observacion_instalacion"
-              rows="2"
-              class="input resize-none !text-sm"
-              placeholder="Indicación interna para el técnico..."
-            />
-            <p class="text-[11px] text-gray-400 mt-0.5">Indicación interna para el técnico. No visible para el cliente.</p>
-          </div>
         </SectionCard>
       </div>
 
       <!-- Paso 3: Conexión PPPoE -->
-      <div v-show="currentStep === 2" class="wizard-connection-layout">
-        <SectionCard title="Conexión PPPoE" body-class="space-y-2">
-          <p class="text-[11px] text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2 py-1.5">
-            Credenciales preparadas. Solo se guardan en el sistema. No se envían a MikroTik.
-          </p>
-          <p v-if="copyNotice" class="text-[11px] text-green-700">{{ copyNotice }}</p>
-
-          <div class="wizard-connection-block">
-            <h4 class="wizard-connection-block__title">Credenciales PPPoE preparadas</h4>
-            <div class="form-grid-2">
-              <div>
-                <label class="block text-xs font-medium text-gray-600 mb-1">Usuario PPPoE {{ form.tecnologia === 'pppoe' ? '*' : '' }}</label>
-                <div class="flex gap-1">
-                  <input v-model="form.usuario_pppoe" type="text" class="input flex-1 font-mono text-sm" placeholder="74076953" />
-                  <button type="button" class="btn-secondary !text-xs shrink-0" @click="copyCredential(form.usuario_pppoe, 'Usuario')">Copiar</button>
-                </div>
-                <p class="text-[11px] text-gray-400 mt-0.5">Se genera desde el DNI del cliente.</p>
-              </div>
-              <div>
-                <label class="block text-xs font-medium text-gray-600 mb-1">Password PPPoE {{ form.tecnologia === 'pppoe' ? '*' : '' }}</label>
-                <div class="flex gap-1">
-                  <input v-model="form.password_pppoe" type="text" class="input flex-1 font-mono text-sm" />
-                  <button type="button" class="btn-secondary !text-xs shrink-0" @click="suggestPassword">Generar</button>
-                  <button type="button" class="btn-secondary !text-xs shrink-0" @click="copyCredential(form.password_pppoe, 'Password')">Copiar</button>
-                </div>
-              </div>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-gray-600 mb-1">Servicio</label>
-              <input :value="form.tecnologia === 'pppoe' ? 'PPPoE' : 'SimpleQ'" type="text" readonly class="input bg-gray-100" />
-            </div>
-          </div>
-
-          <div class="wizard-connection-block">
+      <div v-show="currentStep === 2" class="wizard-connection-step">
+        <div class="wizard-connection-layout wizard-connection-layout--compact">
+          <div class="wizard-connection-block wizard-connection-block--ip">
             <h4 class="wizard-connection-block__title">Asignación IP / Pool</h4>
-            <div class="wizard-connection-pending">
-              <span class="wizard-evidence-badge">Pendiente de instalación</span>
-              <p class="text-[11px] text-slate-600 mt-2">
-                La IP y el pool se asignarán automáticamente cuando el técnico vincule la ONU en SmartOLT.
-              </p>
+
+            <div class="wizard-ip-status">
+              <div class="wizard-ip-status__head">
+                <p class="wizard-ip-status__label">Asignación actual</p>
+                <span class="wizard-ip-status__badge" :class="ipAssignmentStatus.badgeClass">
+                  {{ ipAssignmentStatus.badge }}
+                </span>
+              </div>
+              <p class="wizard-ip-status__text">{{ ipAssignmentStatus.detail }}</p>
             </div>
-            <div v-if="canManualIpOverride" class="mt-2">
-              <button type="button" class="text-[11px] font-semibold text-slate-600 underline" @click="showManualIpOverride = !showManualIpOverride">
-                {{ showManualIpOverride ? 'Ocultar asignación manual (avanzado)' : 'Asignación manual avanzada (admin)' }}
-              </button>
-              <div v-if="showManualIpOverride" class="mt-2 space-y-2 border border-amber-100 rounded-lg p-2 bg-amber-50/40">
-                <p class="text-[11px] text-amber-800">Solo para correcciones excepcionales. El flujo normal es automático por mapeo PON.</p>
-                <div>
-                  <label class="block text-xs font-medium text-gray-600 mb-1">Pool de IP</label>
-                  <select v-model="form.ip_pool_id" class="input">
-                    <option value="">— Sin pool —</option>
-                    <option v-for="pool in catalog.pools" :key="pool.id" :value="String(pool.id)">{{ pool.nombre }}</option>
-                  </select>
+
+            <div class="wizard-ip-desk">
+              <section class="wizard-ip-panel">
+                <header class="wizard-ip-panel__head">
+                  <h5 class="wizard-ip-panel__title">Pools disponibles</h5>
+                  <span class="wizard-ip-panel__count">{{ catalog.pools.length }}</span>
+                </header>
+                <div class="wizard-ip-panel__body">
+                  <div v-if="!catalog.pools.length" class="wizard-ip-panel__empty">
+                    No hay pools activos en el catálogo.
+                  </div>
+                  <table v-else class="tech-table wizard-ip-table">
+                    <thead>
+                      <tr>
+                        <th class="w-7">#</th>
+                        <th>Pool</th>
+                        <th>Rango</th>
+                        <th class="text-right">Disp.</th>
+                        <th class="text-right">Ocup.</th>
+                        <th class="text-right">Res.</th>
+                        <th>Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="(pool, idx) in catalog.pools"
+                        :key="pool.id"
+                        class="tech-row"
+                        :class="{ 'tech-row--selected': isPoolRowSelected(pool.id) }"
+                        @click="selectPool(pool)"
+                      >
+                        <td class="tech-table__num">{{ idx + 1 }}</td>
+                        <td class="wizard-ip-table__name">{{ pool.nombre }}</td>
+                        <td class="tech-table__mono whitespace-nowrap">{{ pool.rango_inicio }} – {{ pool.rango_fin }}</td>
+                        <td class="text-right tech-table__metric tech-table__metric--ok">{{ poolMetric(pool, 'disponibles') }}</td>
+                        <td class="text-right tech-table__metric tech-table__metric--hot">{{ poolMetric(pool, 'ocupadas') }}</td>
+                        <td class="text-right tech-table__metric tech-table__metric--warn">{{ poolMetric(pool, 'reservadas') }}</td>
+                        <td>
+                          <span :class="poolEstadoClass[pool.estado] ?? 'tech-badge tech-badge--muted'">{{ pool.estado }}</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-                <div>
-                  <label class="block text-xs font-medium text-gray-600 mb-1">IP fija</label>
-                  <select
-                    v-model="form.ip_pool_address_id"
-                    class="input"
-                    :disabled="!form.ip_pool_id || loadingIps"
-                  >
-                    <option value="">{{ loadingIps ? 'Cargando...' : 'Seleccionar IP...' }}</option>
-                    <option v-for="ip in availableIps" :key="ip.id" :value="String(ip.id)">{{ ip.ip }}</option>
-                  </select>
+              </section>
+
+              <section class="wizard-ip-panel">
+                <header class="wizard-ip-panel__head">
+                  <h5 class="wizard-ip-panel__title">IPs disponibles</h5>
+                  <span v-if="form.ip_pool_id" class="wizard-ip-panel__count">{{ availableIps.length }}</span>
+                </header>
+                <div class="wizard-ip-panel__body">
+                  <div v-if="!form.ip_pool_id" class="wizard-ip-panel__empty">
+                    Seleccione un pool para ver IPs disponibles.
+                  </div>
+                  <div v-else-if="loadingIps" class="wizard-ip-panel__empty">
+                    Cargando IPs disponibles...
+                  </div>
+                  <div v-else-if="!availableIps.length" class="wizard-ip-panel__empty wizard-ip-panel__empty--warn">
+                    No hay IPs disponibles en este pool.
+                  </div>
+                  <table v-else class="tech-table wizard-ip-table">
+                    <thead>
+                      <tr>
+                        <th class="w-7">#</th>
+                        <th>IP</th>
+                        <th>Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr
+                        v-for="(ip, idx) in availableIps"
+                        :key="ip.id"
+                        class="tech-row"
+                        :class="{ 'tech-row--selected': isIpRowSelected(ip.id) }"
+                        @click="selectIp(ip)"
+                      >
+                        <td class="tech-table__num">{{ idx + 1 }}</td>
+                        <td class="tech-table__mono wizard-ip-table__ip">{{ ip.ip }}</td>
+                        <td><span class="tech-badge tech-badge--cyan">{{ ip.estado || 'disponible' }}</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
+
+            <div class="wizard-ip-actions">
+              <button
+                type="button"
+                class="btn-secondary wizard-ip-actions__btn"
+                :disabled="!form.ip_pool_id || loadingNextIp"
+                @click="pickNextFreeIp"
+              >
+                {{ loadingNextIp ? 'Buscando...' : 'Buscar siguiente IP disponible' }}
+              </button>
+            </div>
+
+            <p v-if="ipSuggestMsg" class="wizard-ip-manual__hint wizard-ip-manual__hint--ok">{{ ipSuggestMsg }}</p>
+            <p v-if="ipSuggestError" class="wizard-ip-manual__hint wizard-ip-manual__hint--warn">{{ ipSuggestError }}</p>
+          </div>
+
+          <div class="wizard-connection-sidebar">
+            <div class="wizard-connection-block wizard-connection-block--pppoe">
+              <h4 class="wizard-connection-block__title">Credenciales PPPoE</h4>
+              <p class="wizard-pppoe-hint">
+                Solo se guardan en el sistema. No se envían a MikroTik.
+              </p>
+              <p v-if="copyNotice" class="wizard-pppoe-notice">{{ copyNotice }}</p>
+
+              <div class="wizard-pppoe-fields">
+                <div class="wizard-pppoe-field">
+                  <label class="wizard-pppoe-field__label">Usuario PPPoE {{ form.tecnologia === 'pppoe' ? '*' : '' }}</label>
+                  <div class="wizard-pppoe-field__row">
+                    <input v-model="form.usuario_pppoe" type="text" class="input wizard-pppoe-field__input font-mono" placeholder="74076953" />
+                    <button type="button" class="btn-secondary wizard-pppoe-field__btn" @click="copyCredential(form.usuario_pppoe, 'Usuario')">Copiar</button>
+                  </div>
+                </div>
+                <div class="wizard-pppoe-field">
+                  <label class="wizard-pppoe-field__label">Password PPPoE {{ form.tecnologia === 'pppoe' ? '*' : '' }}</label>
+                  <div class="wizard-pppoe-field__row">
+                    <input v-model="form.password_pppoe" type="text" class="input wizard-pppoe-field__input font-mono" />
+                    <button type="button" class="btn-secondary wizard-pppoe-field__btn" @click="suggestPassword">Generar</button>
+                    <button type="button" class="btn-secondary wizard-pppoe-field__btn" @click="copyCredential(form.password_pppoe, 'Password')">Copiar</button>
+                  </div>
+                </div>
+                <div class="wizard-pppoe-field">
+                  <label class="wizard-pppoe-field__label">Servicio</label>
+                  <input :value="form.tecnologia === 'pppoe' ? 'PPPoE' : 'SimpleQ'" type="text" readonly class="input wizard-pppoe-field__input bg-gray-100" />
                 </div>
               </div>
             </div>
-          </div>
 
-          <div class="wizard-connection-block">
-            <h4 class="wizard-connection-block__title">Resumen</h4>
-            <dl class="wizard-billing-global">
-              <div><dt>Plan</dt><dd>{{ connectionSummary.plan }}</dd></div>
-              <div><dt>Router / concentrador</dt><dd>{{ connectionSummary.router }}</dd></div>
-              <div><dt>Pool</dt><dd>{{ connectionSummary.pool }}</dd></div>
-              <div><dt>IP</dt><dd>{{ connectionSummary.ip }}</dd></div>
-              <div><dt>Estado conexión</dt><dd>{{ connectionSummary.estado }}</dd></div>
-            </dl>
+            <div class="wizard-connection-block wizard-connection-block--summary">
+              <h4 class="wizard-connection-block__title">Resumen</h4>
+              <dl class="wizard-billing-global wizard-billing-global--compact">
+                <div><dt>Plan</dt><dd>{{ connectionSummary.plan }}</dd></div>
+                <div><dt>Router</dt><dd>{{ connectionSummary.router }}</dd></div>
+                <div><dt>Pool</dt><dd>{{ connectionSummary.pool }}</dd></div>
+                <div><dt>IP</dt><dd class="font-mono text-xs">{{ connectionSummary.ip }}</dd></div>
+                <div><dt>Estado conexión</dt><dd>{{ connectionSummary.estado }}</dd></div>
+              </dl>
+            </div>
           </div>
-
-          <div>
-            <label class="block text-xs font-medium text-gray-600 mb-1">Notas técnicas</label>
-            <textarea v-model="form.notas_tecnicas" rows="2" class="input resize-none" placeholder="Opcional" />
-          </div>
-        </SectionCard>
+        </div>
       </div>
 
       <!-- Paso 4: Avisos -->
@@ -1299,7 +1362,7 @@ watch(
             <div class="flex justify-between gap-2"><dt class="text-gray-500">IP reserva</dt><dd class="text-right font-mono text-xs">{{ selectedIp?.ip ?? '—' }}</dd></div>
             <div class="flex justify-between gap-2"><dt class="text-gray-500">Fecha instalación</dt><dd class="text-right">{{ form.fecha_programada_instalacion || 'Por programar' }}</dd></div>
             <div class="flex justify-between gap-2"><dt class="text-gray-500">Turno</dt><dd class="text-right">{{ selectedTurnoLabel }}</dd></div>
-            <div class="flex justify-between gap-2"><dt class="text-gray-500">Técnico</dt><dd class="text-right">{{ selectedTecnico?.name ?? 'Sin asignar' }}</dd></div>
+            <div class="flex justify-between gap-2"><dt class="text-gray-500">Técnico</dt><dd class="text-right">Sin asignar</dd></div>
             <div class="flex justify-between gap-2"><dt class="text-gray-500">Estado</dt><dd><span class="badge bg-amber-100 text-amber-700">pendiente_instalacion</span></dd></div>
           </dl>
         </SectionCard>

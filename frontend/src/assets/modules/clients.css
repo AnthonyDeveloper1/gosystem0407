@@ -237,6 +237,311 @@
 .clients-module-go .wizard-connection-pending,
 [data-module="clients"] .wizard-connection-pending {border-color:color-mix(in srgb,var(--go-primary) 25%,var(--go-border))!important;background:var(--go-primary-soft)!important}
 
+.clients-module-go .wizard-ip-status,
+[data-module="clients"] .wizard-ip-status {
+  margin-bottom:.75rem;
+  padding:.625rem .75rem;
+  border:1px solid color-mix(in srgb,var(--go-primary) 22%,var(--go-border));
+  border-radius:var(--go-radius);
+  background:linear-gradient(145deg,var(--go-primary-soft) 0%,color-mix(in srgb,var(--go-surface) 88%,var(--go-primary-soft)) 100%);
+}
+
+.clients-module-go .wizard-ip-status__head,
+[data-module="clients"] .wizard-ip-status__head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:.5rem;
+  flex-wrap:wrap;
+  margin-bottom:.35rem;
+}
+
+.clients-module-go .wizard-ip-status__label,
+[data-module="clients"] .wizard-ip-status__label {
+  margin:0;
+  font-size:.6875rem;
+  font-weight:700;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:var(--go-primary-deep);
+}
+
+.clients-module-go .wizard-ip-status__badge,
+[data-module="clients"] .wizard-ip-status__badge {
+  display:inline-flex;
+  align-items:center;
+  padding:.15rem .5rem;
+  border-radius:999px;
+  font-size:.625rem;
+  font-weight:700;
+  letter-spacing:.02em;
+  text-transform:uppercase;
+}
+
+.clients-module-go .wizard-ip-status__badge--pending,
+[data-module="clients"] .wizard-ip-status__badge--pending {
+  color:#92400e;
+  background:#fef3c7;
+  border:1px solid #fde68a;
+}
+
+.clients-module-go .wizard-ip-status__badge--warning,
+[data-module="clients"] .wizard-ip-status__badge--warning {
+  color:#0e7490;
+  background:#ecfeff;
+  border:1px solid #a5f3fc;
+}
+
+.clients-module-go .wizard-ip-status__badge--success,
+[data-module="clients"] .wizard-ip-status__badge--success {
+  color:color-mix(in srgb,var(--go-success) 85%,var(--go-text));
+  background:var(--go-success-soft);
+  border:1px solid color-mix(in srgb,var(--go-success) 35%,white);
+}
+
+.clients-module-go .wizard-ip-status__text,
+[data-module="clients"] .wizard-ip-status__text {
+  margin:0;
+  font-size:.6875rem;
+  line-height:1.45;
+  color:var(--go-text-muted);
+}
+
+.clients-module-go .wizard-ip-desk,
+[data-module="clients"] .wizard-ip-desk {
+  display:grid;
+  grid-template-columns:1fr;
+  gap:.625rem;
+}
+
+.clients-module-go .wizard-connection-block--summary,
+[data-module="clients"] .wizard-connection-block--summary {
+  align-self:start;
+}
+
+.clients-module-go .wizard-connection-layout--compact,
+[data-module="clients"] .wizard-connection-layout--compact {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:.625rem;
+  align-items:start;
+}
+
+@media (min-width:1024px) {
+  .clients-module-go .wizard-connection-layout--compact,
+  [data-module="clients"] .wizard-connection-layout--compact {
+    grid-template-columns:minmax(0,1.4fr) minmax(0,.75fr);
+  }
+
+  .clients-module-go .wizard-connection-sidebar,
+  [data-module="clients"] .wizard-connection-sidebar {
+    position:sticky;
+    top:.5rem;
+  }
+}
+
+.clients-module-go .wizard-connection-sidebar,
+[data-module="clients"] .wizard-connection-sidebar {
+  display:flex;
+  flex-direction:column;
+  gap:.5rem;
+  min-width:0;
+}
+
+.clients-module-go .wizard-connection-block--ip,
+[data-module="clients"] .wizard-connection-block--ip {min-width:0}
+
+.clients-module-go .wizard-connection-block--pppoe,
+[data-module="clients"] .wizard-connection-block--pppoe {padding:.5rem .625rem!important}
+
+.clients-module-go .wizard-pppoe-hint,
+[data-module="clients"] .wizard-pppoe-hint {
+  margin:-.15rem 0 .45rem;
+  font-size:.625rem;
+  line-height:1.35;
+  color:#b45309;
+}
+
+.clients-module-go .wizard-pppoe-notice,
+[data-module="clients"] .wizard-pppoe-notice {
+  margin:0 0 .35rem;
+  font-size:.625rem;
+  line-height:1.35;
+  color:color-mix(in srgb,var(--go-success) 80%,var(--go-text));
+}
+
+.clients-module-go .wizard-pppoe-fields,
+[data-module="clients"] .wizard-pppoe-fields {
+  display:flex;
+  flex-direction:column;
+  gap:.45rem;
+}
+
+.clients-module-go .wizard-pppoe-field__label,
+[data-module="clients"] .wizard-pppoe-field__label {
+  display:block;
+  margin-bottom:.2rem;
+  font-size:.625rem;
+  font-weight:600;
+  color:var(--go-text-muted);
+}
+
+.clients-module-go .wizard-pppoe-field__row,
+[data-module="clients"] .wizard-pppoe-field__row {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.35rem;
+  min-width:0;
+}
+
+.clients-module-go .wizard-pppoe-field__input,
+[data-module="clients"] .wizard-pppoe-field__input {
+  flex:1 1 7rem;
+  min-width:0;
+  min-height:30px!important;
+  padding:.3rem .5rem!important;
+  font-size:.75rem!important;
+}
+
+.clients-module-go .wizard-pppoe-field__btn,
+[data-module="clients"] .wizard-pppoe-field__btn {
+  flex:0 0 auto;
+  padding:.28rem .5rem!important;
+  font-size:.625rem!important;
+}
+
+.clients-module-go .wizard-billing-global--compact,
+[data-module="clients"] .wizard-billing-global--compact {
+  gap:.35rem!important;
+  padding:.5rem!important;
+}
+
+.clients-module-go .wizard-billing-global--compact > div,
+[data-module="clients"] .wizard-billing-global--compact > div {
+  gap:.35rem;
+}
+
+.clients-module-go .wizard-billing-global--compact dt,
+[data-module="clients"] .wizard-billing-global--compact dt {
+  font-size:.625rem!important;
+}
+
+.clients-module-go .wizard-billing-global--compact dd,
+[data-module="clients"] .wizard-billing-global--compact dd {
+  font-size:.75rem!important;
+}
+
+.clients-module-go .wizard-ip-table,
+[data-module="clients"] .wizard-ip-table {min-width:100%}
+
+.clients-module-go .wizard-connection-block,
+[data-module="clients"] .wizard-connection-block {padding:.5rem .625rem!important}
+
+.clients-module-go .wizard-ip-panel,
+[data-module="clients"] .wizard-ip-panel {
+  display:flex;
+  flex-direction:column;
+  min-height:0;
+  border:1px solid var(--go-border);
+  border-radius:var(--go-radius);
+  background:var(--go-surface);
+  box-shadow:var(--go-shadow-card);
+  overflow:hidden;
+}
+
+.clients-module-go .wizard-ip-panel__head,
+[data-module="clients"] .wizard-ip-panel__head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:.5rem;
+  padding:.45rem .6rem;
+  border-bottom:1px solid var(--go-border);
+  background:linear-gradient(180deg,color-mix(in srgb,var(--go-primary-soft) 75%,white) 0%,var(--go-primary-soft) 100%);
+}
+
+.clients-module-go .wizard-ip-panel__title,
+[data-module="clients"] .wizard-ip-panel__title {
+  margin:0;
+  font-size:.6875rem;
+  font-weight:800;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:var(--go-primary-deep);
+}
+
+.clients-module-go .wizard-ip-panel__count,
+[data-module="clients"] .wizard-ip-panel__count {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:1.25rem;
+  height:1.125rem;
+  padding:0 .35rem;
+  border-radius:999px;
+  font-size:.625rem;
+  font-weight:700;
+  color:var(--go-primary-deep);
+  background:color-mix(in srgb,var(--go-surface) 70%,var(--go-primary-soft));
+  border:1px solid color-mix(in srgb,var(--go-primary) 20%,var(--go-border));
+}
+
+.clients-module-go .wizard-ip-panel__body,
+[data-module="clients"] .wizard-ip-panel__body {
+  max-height:170px;
+  overflow:auto;
+  -webkit-overflow-scrolling:touch;
+}
+
+.clients-module-go .wizard-ip-panel__empty,
+[data-module="clients"] .wizard-ip-panel__empty {
+  padding:.75rem .65rem;
+  font-size:.6875rem;
+  line-height:1.45;
+  color:var(--go-text-muted);
+  text-align:center;
+}
+
+.clients-module-go .wizard-ip-panel__empty--warn,
+[data-module="clients"] .wizard-ip-panel__empty--warn {color:#b45309}
+
+.clients-module-go .wizard-ip-table,
+[data-module="clients"] .wizard-ip-table {font-size:.6875rem}
+
+.clients-module-go .wizard-ip-table__name,
+[data-module="clients"] .wizard-ip-table__name {
+  font-size:.75rem;
+  font-weight:600;
+  color:var(--go-text);
+}
+
+.clients-module-go .wizard-ip-table__ip,
+[data-module="clients"] .wizard-ip-table__ip {font-weight:700}
+
+.clients-module-go .wizard-ip-actions,
+[data-module="clients"] .wizard-ip-actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.5rem;
+  margin-top:.625rem;
+}
+
+.clients-module-go .wizard-ip-actions__btn,
+[data-module="clients"] .wizard-ip-actions__btn {font-size:.75rem!important}
+
+.clients-module-go .wizard-ip-manual__hint,
+[data-module="clients"] .wizard-ip-manual__hint {
+  margin:.35rem 0 0;
+  font-size:.6875rem;
+  line-height:1.4;
+}
+
+.clients-module-go .wizard-ip-manual__hint--ok,
+[data-module="clients"] .wizard-ip-manual__hint--ok {color:color-mix(in srgb,var(--go-success) 80%,var(--go-text))}
+
+.clients-module-go .wizard-ip-manual__hint--warn,
+[data-module="clients"] .wizard-ip-manual__hint--warn {color:#b45309}
+
 .clients-module-go .wizard-billing-global,
 [data-module="clients"] .wizard-billing-global {border-color:var(--go-border)!important;background:var(--go-surface-soft)!important}
 

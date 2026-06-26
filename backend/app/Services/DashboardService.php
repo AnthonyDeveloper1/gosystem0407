@@ -7,6 +7,7 @@ use App\Models\Installation;
 use App\Models\MikrotikRouter;
 use App\Models\SupportTicket;
 use App\Models\User;
+use App\Support\InstallationCode;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -151,10 +152,12 @@ class DashboardService
             ->get()
             ->map(function (Installation $inst) {
                 $client = $inst->client;
+                $codes = InstallationCode::resolveForInstallation($inst);
 
                 return [
                     'id'          => $inst->id,
-                    'codigo'      => $client ? 'INS-' . str_pad((string) $client->id, 5, '0', STR_PAD_LEFT) : null,
+                    'codigo'      => $codes['codigo'],
+                    'ot_code'     => $codes['ot_code'],
                     'cliente'     => $client?->nombre_completo,
                     'estado'      => $inst->estado,
                     'tecnico'     => $inst->user?->name,

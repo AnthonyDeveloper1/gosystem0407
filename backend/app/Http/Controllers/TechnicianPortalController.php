@@ -220,7 +220,7 @@ class TechnicianPortalController extends Controller
         ]);
 
         try {
-            $data = $this->claimService->listMyClaimsForTechnician(
+            $data = $this->claimService->listMyRequestsForTechnician(
                 $request->user(),
                 $validated,
             );
@@ -238,7 +238,7 @@ class TechnicianPortalController extends Controller
         ]);
 
         try {
-            $data = $this->claimService->claimForTechnician(
+            $data = $this->claimService->requestAltaForTechnician(
                 $installation,
                 $request->user(),
                 $validated['motivo'],
@@ -249,7 +249,7 @@ class TechnicianPortalController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Alta asignada correctamente. Ya está en Mis Instalaciones.',
+            'message' => 'Solicitud enviada. Pendiente de aprobación.',
             'data'    => $data,
         ]);
     }

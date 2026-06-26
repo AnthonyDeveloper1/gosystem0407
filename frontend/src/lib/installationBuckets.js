@@ -1,7 +1,7 @@
 export const INSTALLATION_BUCKETS = {
   solicitudes: {
-    title: 'Solicitudes de instalación',
-    subtitle: 'Backlog operativo: pendientes y por programar.',
+    title: 'Pendientes de instalación',
+    subtitle: 'Instalaciones por asignar y solicitudes de técnicos por aprobar.',
   },
   programadas: {
     title: 'Instalaciones programadas',
