@@ -394,6 +394,14 @@ class InstallationService
         $client->load(['router', 'pppoePlan', 'ipPoolAddress']);
         $installation = $this->getLatestInstallation($client);
 
+        if ($installation->estado === 'completado' && $client->estado === 'activo') {
+            return $this->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress', 'billingCycle',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.user:id,name',
+            ]));
+        }
+
         if (empty(trim((string) $installation->comentario_final))) {
             throw new RuntimeException('El comentario final del técnico es obligatorio.');
         }
@@ -407,25 +415,33 @@ class InstallationService
             }
         }
 
-        return DB::transaction(function () use ($client, $installation, $user) {
+        $pppoeComment = mb_strtoupper(trim($client->nombre_completo));
+
+        return DB::transaction(function () use ($client, $installation, $user, $pppoeComment) {
             $installation->update(['error_mikrotik' => null]);
             $facturacion = null;
 
             try {
                 if ($client->tecnologia === 'pppoe' && $client->router) {
                     if ($this->mikrotikPppoe->secretExists($client->router, $client->mikrotik_user)) {
-                        throw new RuntimeException(
-                            "El usuario PPPoE '{$client->mikrotik_user}' ya existe en MikroTik. Corrija el usuario antes de completar."
+                        $this->mikrotikPppoe->updatePppoeSecret(
+                            $client->router,
+                            $client->mikrotik_user,
+                            $client->mikrotik_password,
+                            $client->mikrotik_profile,
+                            $client->ip_address,
+                            $pppoeComment,
+                        );
+                    } else {
+                        $this->mikrotikPppoe->createPppoeSecret(
+                            $client->router,
+                            $client->mikrotik_user,
+                            $client->mikrotik_password,
+                            $client->mikrotik_profile,
+                            $client->ip_address,
+                            $pppoeComment,
                         );
                     }
-
-                    $this->mikrotikPppoe->createPppoeSecret(
-                        $client->router,
-                        $client->mikrotik_user,
-                        $client->mikrotik_password,
-                        $client->mikrotik_profile,
-                        $client->ip_address,
-                    );
                 }
 
                 if ($client->ipPoolAddress && $client->ipPoolAddress->estado === 'reservado') {

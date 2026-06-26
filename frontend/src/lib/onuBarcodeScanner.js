@@ -1,14 +1,30 @@
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode'
+import { BrowserMultiFormatOneDReader } from '@zxing/browser'
+import { BarcodeFormat, DecodeHintType } from '@zxing/library'
 
-/** Zona de escaneo: rectángulo central (88% ancho × 28% alto). */
+/** Zona de escaneo: franja horizontal central (código debajo de MAC). */
 export const SCAN_FRAME = {
-  widthRatio: 0.88,
-  heightRatio: 0.28,
+  widthRatio: 0.92,
+  heightRatio: 0.24,
 }
 
-/** Lecturas consecutivas iguales requeridas antes de aceptar. */
-const STABLE_READ_COUNT = 3
-const STABLE_READ_MAX_GAP_MS = 900
+/** Una lectura válida basta: el SN ONU tiene formato estricto (Code128). */
+const STABLE_READ_COUNT = 1
+const STABLE_READ_MAX_GAP_MS = 450
+
+/** Intervalo mínimo entre intentos nativos (~30 fps). */
+const NATIVE_SCAN_INTERVAL_MS = 32
+
+const ZXING_HINTS = new Map([
+  [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.CODE_128]],
+  [DecodeHintType.TRY_HARDER, false],
+  [DecodeHintType.ASSUME_CODE_39_CHECK_DIGIT, false],
+])
+
+const ZXING_OPTIONS = {
+  delayBetweenScanAttempts: 40,
+  delayBetweenScanSuccess: 250,
+  tryPlayVideoTimeout: 4000,
+}
 
 export function sanitizeScanRaw(text) {
   return String(text ?? '').trim().toUpperCase().replace(/[\s\-:]/g, '')
@@ -114,7 +130,7 @@ export function cropVideoToScanRegion(video, canvas) {
 
   canvas.width = sw
   canvas.height = sh
-  const ctx = canvas.getContext('2d')
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) {
     return null
   }
@@ -124,8 +140,7 @@ export function cropVideoToScanRegion(video, canvas) {
 }
 
 /**
- * Escáner optimizado para SN en etiqueta ONU (Code128).
- * Solo lee dentro del rectángulo central definido en SCAN_FRAME.
+ * Escáner rápido solo Code128 (SN ONU). Nativo BarcodeDetector → ZXing 1D.
  */
 export class OnuBarcodeScanner {
   /**
@@ -136,13 +151,15 @@ export class OnuBarcodeScanner {
     this.containerId = containerId
     this.onSuccess = onSuccess
     this.mode = null
-    this.html5 = null
     this.video = null
     this.stream = null
     this.detector = null
     this.cropCanvas = null
+    this.zxingReader = null
+    this.zxingControls = null
     this.rafId = null
     this.scanning = false
+    this.detectInFlight = false
     this.lastDetectAt = 0
     this.handled = false
     this.stableCandidate = null
@@ -152,7 +169,7 @@ export class OnuBarcodeScanner {
 
   /**
    * @param {string} raw
-   * @returns {boolean} true si se aceptó y disparó onSuccess
+   * @returns {boolean}
    */
   handleRawScan(raw) {
     if (this.handled) {
@@ -214,8 +231,8 @@ export class OnuBarcodeScanner {
       }
     }
 
-    await this.startHtml5(container)
-    this.mode = 'html5'
+    await this.startZxing(container)
+    this.mode = 'zxing'
     return this.mode
   }
 
@@ -236,8 +253,9 @@ export class OnuBarcodeScanner {
     this.stream = await navigator.mediaDevices.getUserMedia({
       video: {
         facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: 640, max: 1280 },
+        height: { ideal: 480, max: 720 },
+        frameRate: { ideal: 30, max: 30 },
       },
       audio: false,
     })
@@ -257,6 +275,7 @@ export class OnuBarcodeScanner {
     this.detector = new BarcodeDetector({ formats })
     this.scanning = true
     this.handled = false
+    this.detectInFlight = false
     this.resetStabilizer()
     this.scanLoopNative()
   }
@@ -266,28 +285,37 @@ export class OnuBarcodeScanner {
       return
     }
 
-    const tick = async () => {
+    const tick = () => {
       if (!this.scanning || !this.video || !this.detector || !this.cropCanvas) {
         return
       }
 
       const now = performance.now()
-      if (now - this.lastDetectAt >= 60) {
+      if (!this.detectInFlight && now - this.lastDetectAt >= NATIVE_SCAN_INTERVAL_MS) {
         this.lastDetectAt = now
-        try {
-          const cropped = cropVideoToScanRegion(this.video, this.cropCanvas)
-          if (cropped) {
-            const codes = await this.detector.detect(cropped)
-            if (codes?.length) {
-              for (const code of codes) {
-                if (code?.rawValue && this.handleRawScan(code.rawValue)) {
-                  return
+        const cropped = cropVideoToScanRegion(this.video, this.cropCanvas)
+        if (cropped) {
+          this.detectInFlight = true
+          this.detector
+            .detect(cropped)
+            .then((codes) => {
+              if (!this.scanning || this.handled) {
+                return
+              }
+              if (codes?.length) {
+                for (const code of codes) {
+                  if (code?.rawValue && this.handleRawScan(code.rawValue)) {
+                    return
+                  }
                 }
               }
-            }
-          }
-        } catch {
-          // frame skip
+            })
+            .catch(() => {
+              // frame skip
+            })
+            .finally(() => {
+              this.detectInFlight = false
+            })
         }
       }
 
@@ -300,55 +328,56 @@ export class OnuBarcodeScanner {
   /**
    * @param {HTMLElement} container
    */
-  async startHtml5(container) {
-    this.html5 = new Html5Qrcode(this.containerId, {
-      verbose: false,
-      formatsToSupport: [Html5QrcodeSupportedFormats.CODE_128],
-      experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-    })
+  async startZxing(container) {
+    this.video = document.createElement('video')
+    this.video.playsInline = true
+    this.video.autoplay = true
+    this.video.muted = true
+    this.video.setAttribute('playsinline', 'true')
+    this.video.className = 'onu-scanner-video'
+    container.appendChild(this.video)
 
-    const cameraId = await this.resolveCameraId()
-    const width = container.clientWidth || 320
-    const height = container.clientHeight || 280
-    const boxW = Math.floor(width * SCAN_FRAME.widthRatio)
-    const boxH = Math.max(72, Math.floor(height * SCAN_FRAME.heightRatio))
+    this.zxingReader = new BrowserMultiFormatOneDReader(ZXING_HINTS, ZXING_OPTIONS)
+    this.handled = false
+    this.resetStabilizer()
 
-    await this.html5.start(
-      cameraId,
-      {
-        fps: 30,
-        qrbox: { width: boxW, height: boxH },
-        aspectRatio: 1.777778,
-        disableFlip: true,
+    const deviceId = await this.resolveCameraId()
+
+    this.zxingControls = await this.zxingReader.decodeFromVideoDevice(
+      deviceId,
+      this.video,
+      (result) => {
+        if (!result || this.handled) {
+          return
+        }
+        this.handleRawScan(result.getText())
       },
-      (text) => {
-        this.handleRawScan(text)
-      },
-      () => {},
     )
   }
 
   async resolveCameraId() {
     try {
-      const cameras = await Html5Qrcode.getCameras()
-      if (!cameras?.length) {
-        return { facingMode: 'environment' }
+      const devices = await navigator.mediaDevices.enumerateDevices()
+      const cameras = devices.filter((d) => d.kind === 'videoinput')
+      if (!cameras.length) {
+        return undefined
       }
 
       const back = cameras.find((cam) => /back|rear|trás|trasera|environment/i.test(cam.label ?? ''))
-      if (back?.id) {
-        return back.id
+      if (back?.deviceId) {
+        return back.deviceId
       }
 
-      return cameras.length > 1 ? cameras[cameras.length - 1].id : cameras[0].id
+      return cameras.length > 1 ? cameras[cameras.length - 1].deviceId : cameras[0].deviceId
     } catch {
-      return { facingMode: 'environment' }
+      return undefined
     }
   }
 
   async stop() {
     this.scanning = false
     this.handled = false
+    this.detectInFlight = false
     this.resetStabilizer()
 
     if (this.rafId) {
@@ -356,19 +385,22 @@ export class OnuBarcodeScanner {
       this.rafId = null
     }
 
-    if (this.stream) {
-      this.stream.getTracks().forEach((track) => track.stop())
-      this.stream = null
-    }
-
-    if (this.html5) {
+    if (this.zxingControls) {
       try {
-        await this.html5.stop()
-        await this.html5.clear()
+        this.zxingControls.stop()
       } catch {
         // ignore
       }
-      this.html5 = null
+      this.zxingControls = null
+    }
+
+    if (this.zxingReader) {
+      this.zxingReader = null
+    }
+
+    if (this.stream) {
+      this.stream.getTracks().forEach((track) => track.stop())
+      this.stream = null
     }
 
     const container = document.getElementById(this.containerId)

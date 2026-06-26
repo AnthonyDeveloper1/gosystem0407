@@ -246,14 +246,26 @@ const routes = [
         meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Mis instalaciones' },
       },
       {
+        path: 'tecnico/instalaciones/:id/evidencias',
+        name: 'TecnicoInstalacionEvidencias',
+        component: () => import('@/views/tecnico/TecnicoInstalacionEvidencias.vue'),
+        meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Evidencias de campo' },
+      },
+      {
         path: 'tecnico/instalaciones/:id/atender',
         name: 'TecnicoInstalacionAtender',
         component: () => import('@/views/tecnico/TecnicoInstalar.vue'),
-        meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Instalar ONU' },
+        meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Escanear ONU', requiresFieldEvidence: true },
+      },
+      {
+        path: 'tecnico/instalaciones/:id/instalar',
+        name: 'TecnicoInstalacionInstalar',
+        component: () => import('@/views/tecnico/TecnicoInstalacionInstalar.vue'),
+        meta: { roles: ROLES.tecnico, tecnicoMode: true, title: 'Terminar instalación' },
       },
       {
         path: 'tecnico/instalaciones/:id',
-        redirect: (to) => `/tecnico/instalaciones/${to.params.id}/atender`,
+        redirect: (to) => `/tecnico/instalaciones/${to.params.id}/evidencias`,
       },
       {
         path: 'tecnico/perfil',

@@ -39,6 +39,9 @@ class Installation extends Model
         'comentario_final',
         'latitud_instalacion',
         'longitud_instalacion',
+        'evidencias_campo_at',
+        'rx_onu_dbm',
+        'rx_olt_dbm',
         'codigo_informado',
         'instalado_at',
         'finalized_at',
@@ -66,6 +69,9 @@ class Installation extends Model
             'finalized_at'                    => 'datetime',
             'smartolt_authorized_at'          => 'datetime',
             'smartolt_authorization_response' => 'array',
+            'evidencias_campo_at'             => 'datetime',
+            'rx_onu_dbm'                      => 'decimal:2',
+            'rx_olt_dbm'                      => 'decimal:2',
         ];
     }
 

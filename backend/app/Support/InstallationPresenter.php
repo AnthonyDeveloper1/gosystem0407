@@ -60,6 +60,9 @@ class InstallationPresenter
             'estado'                    => $installation->estado,
             'estado_label'              => Installation::estadoOperativoLabel($installation->estado),
             'comentario_final'          => $installation->comentario_final,
+            'evidencias_campo_at'       => $installation->evidencias_campo_at?->toIso8601String(),
+            'rx_onu_dbm'                => $installation->rx_onu_dbm !== null ? (float) $installation->rx_onu_dbm : null,
+            'rx_olt_dbm'                => $installation->rx_olt_dbm !== null ? (float) $installation->rx_olt_dbm : null,
             'instalado_at'              => $installation->instalado_at?->toIso8601String(),
             'finalized_at'              => $finalizedAt?->toIso8601String(),
             'finalized_by'              => $finalizedBy ? [

@@ -7,6 +7,7 @@ use App\Models\Client;
 use App\Models\Installation;
 use App\Models\SupportTicket;
 use App\Services\InstallationClaimService;
+use App\Services\InstallationFieldEvidenceService;
 use App\Services\InstallationService;
 use App\Services\TechnicianInstallService;
 use App\Services\TicketService;
@@ -21,6 +22,7 @@ class TechnicianPortalController extends Controller
         private readonly InstallationClaimService $claimService,
         private readonly TicketService $ticketService,
         private readonly TechnicianInstallService $installService,
+        private readonly InstallationFieldEvidenceService $fieldEvidence,
     ) {}
 
     public function summary(Request $request): JsonResponse
@@ -254,6 +256,38 @@ class TechnicianPortalController extends Controller
         ]);
     }
 
+    public function evidenciasStatus(Request $request, Client $client): JsonResponse
+    {
+        try {
+            $this->service->assertCanAccessClient($client, $request->user());
+            $data = $this->fieldEvidence->statusForClient($client);
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function completarEvidencias(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'latitud'  => ['required', 'numeric', 'between:-90,90'],
+            'longitud' => ['required', 'numeric', 'between:-180,180'],
+        ]);
+
+        try {
+            $data = $this->fieldEvidence->complete($client, $request->user(), $validated);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Evidencias de campo registradas. Puede continuar con la ONU.',
+            'data'    => $data,
+        ]);
+    }
+
     public function onuPreview(Request $request, Client $client): JsonResponse
     {
         $validated = $request->validate([
@@ -274,6 +308,62 @@ class TechnicianPortalController extends Controller
             'success' => true,
             'data'    => $data,
         ]);
+    }
+
+    public function faseMovil(Request $request, Client $client): JsonResponse
+    {
+        try {
+            $data = $this->installService->faseMovil($client, $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function preinstalar(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'sn' => ['required', 'string', 'max:120'],
+        ]);
+
+        try {
+            $result = $this->installService->preinstalar(
+                $client,
+                $request->user(),
+                $validated['sn'],
+            );
+        } catch (TechnicianInstallException $e) {
+            return response()->json($e->toArray(), 422);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function estadoPreinstalacion(Request $request, Client $client): JsonResponse
+    {
+        try {
+            $result = $this->installService->estadoPreinstalacion($client, $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function finalizar(Request $request, Client $client): JsonResponse
+    {
+        try {
+            $result = $this->installService->finalizar($client, $request->user());
+        } catch (TechnicianInstallException $e) {
+            return response()->json($e->toArray(), 422);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
     }
 
     public function instalar(Request $request, Client $client): JsonResponse

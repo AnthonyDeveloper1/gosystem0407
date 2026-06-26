@@ -11,25 +11,28 @@ const router = useRouter()
 const clientId = computed(() => route.params.id)
 
 const loading = ref(true)
-const error = ref('')
+const previewError = ref('')
 const client = ref(null)
-const installationEstado = computed(() => client.value?.installation?.estado ?? '')
-const isCompleted = computed(() => installationEstado.value === 'completado')
+const isCompleted = computed(() => client.value?.installation?.estado === 'completado')
 
 const manualSn = ref('')
 const preview = ref(null)
 const previewLoading = ref(false)
-const previewError = ref('')
+const preinstalling = ref(false)
 
 const scannerVisible = ref(false)
 const scannerActive = ref(false)
 const scannerStarting = ref(false)
 const scannerError = ref('')
 const scannerEngine = ref('')
-const installing = ref(false)
-const installSuccess = ref(false)
-const installMessage = ref('')
-const installSummary = ref([])
+const cameraSecure = ref(true)
+const nativeScannerAvailable = ref(false)
+
+const scannerRegionId = 'tecnico-onu-scanner'
+const scannerSectionRef = ref(null)
+/** @type {OnuBarcodeScanner | null} */
+let barcodeScanner = null
+let scanHandled = false
 
 function previewStatusLabel(status) {
   if (status === 'autorizada') return 'Registrada en red'
@@ -42,15 +45,6 @@ function formatPreviewHint(previewData) {
   return previewData.message ?? 'Confirme el serial con la etiqueta de la ONU.'
 }
 
-const cameraSecure = ref(true)
-const nativeScannerAvailable = ref(false)
-
-const scannerRegionId = 'tecnico-onu-scanner'
-const scannerSectionRef = ref(null)
-/** @type {OnuBarcodeScanner | null} */
-let barcodeScanner = null
-let scanHandled = false
-
 function formatMoney(v) {
   if (v == null) return '—'
   return `S/ ${Number(v).toFixed(2)}`
@@ -62,12 +56,24 @@ function normalizeScan(text) {
 
 async function loadClient() {
   loading.value = true
-  error.value = ''
+  previewError.value = ''
   try {
-    const { data: res } = await installationsApi.show(clientId.value)
+    const [{ data: res }, { data: faseRes }] = await Promise.all([
+      installationsApi.show(clientId.value),
+      tecnicoInstalacion.fase(clientId.value),
+    ])
     client.value = res.data
+
+    const fase = faseRes.data?.fase
+    if (fase === 'evidencias') {
+      router.replace(`/tecnico/instalaciones/${clientId.value}/evidencias`)
+      return
+    }
+    if (fase === 'preinstalada' || fase === 'completada') {
+      router.replace(`/tecnico/instalaciones/${clientId.value}/instalar`)
+    }
   } catch (e) {
-    error.value = e.response?.data?.message ?? 'No se pudo cargar la instalación.'
+    previewError.value = e.response?.data?.message ?? 'No se pudo cargar la instalación.'
   } finally {
     loading.value = false
   }
@@ -104,24 +110,23 @@ async function lookupSn(sn) {
 async function onScanSuccess(decodedText) {
   if (scanHandled) return
   scanHandled = true
-
   const sn = normalizeScan(decodedText)
   manualSn.value = sn
-  await stopScanner()
-  await lookupSn(sn)
-  scanHandled = false
+  stopScanner()
+  lookupSn(sn).finally(() => {
+    scanHandled = false
+  })
 }
 
 async function scrollScannerIntoView() {
   await nextTick()
   scannerSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
-  await new Promise((resolve) => setTimeout(resolve, 380))
+  await new Promise((resolve) => setTimeout(resolve, 120))
 }
 
 async function startScanner() {
   scannerError.value = ''
   if (scannerActive.value || scannerStarting.value) return
-
   if (!window.isSecureContext) {
     scannerError.value = 'La cámara requiere HTTPS o localhost. Use el SN manual si el navegador bloquea la cámara en HTTP.'
     return
@@ -129,28 +134,19 @@ async function startScanner() {
 
   scannerStarting.value = true
   scannerVisible.value = true
-
   try {
     await scrollScannerIntoView()
     await new Promise((resolve) => requestAnimationFrame(resolve))
-
     barcodeScanner = new OnuBarcodeScanner(scannerRegionId, onScanSuccess)
     const mode = await barcodeScanner.start()
-    scannerEngine.value = mode === 'native' ? 'Detección rápida (Code128)' : 'Modo compatibilidad'
+    scannerEngine.value = mode === 'native' ? 'Lectura rápida Code128' : 'Modo Code128 (compatibilidad)'
     scannerActive.value = true
   } catch (e) {
     scannerVisible.value = false
     scannerActive.value = false
     scannerEngine.value = ''
     barcodeScanner = null
-    const msg = e?.message ?? String(e)
-    if (/permission|denied|notallowed/i.test(msg)) {
-      scannerError.value = 'Permiso de cámara denegado. Actívelo en el navegador o ingrese el SN manualmente.'
-    } else if (/secure|https/i.test(msg)) {
-      scannerError.value = 'La cámara no está disponible en HTTP. Ingrese el SN manualmente o use HTTPS.'
-    } else {
-      scannerError.value = `No se pudo abrir la cámara. Use búsqueda manual del SN.`
-    }
+    scannerError.value = 'No se pudo abrir la cámara. Use búsqueda manual del SN.'
   } finally {
     scannerStarting.value = false
   }
@@ -160,38 +156,46 @@ async function stopScanner() {
   scannerActive.value = false
   scannerVisible.value = false
   scannerEngine.value = ''
-
   if (barcodeScanner) {
     await barcodeScanner.stop()
     barcodeScanner = null
   }
 }
 
-async function instalar() {
-  if (!preview.value?.found || !preview.value?.normalized_sn) return
+async function redirectIfPreinstalada() {
+  try {
+    const { data: faseRes } = await tecnicoInstalacion.fase(clientId.value)
+    const fase = faseRes.data?.fase
+    if (fase === 'preinstalada' || fase === 'completada') {
+      await stopScanner()
+      router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
+      return true
+    }
+  } catch {
+    // ignore
+  }
+  return false
+}
 
-  installing.value = true
-  error.value = ''
-  installMessage.value = ''
-  installSummary.value = []
+async function preinstalar() {
+  if (!preview.value?.found || !preview.value?.normalized_sn || preinstalling.value) return
 
+  preinstalling.value = true
+  previewError.value = ''
   try {
     const sn = preview.value.scanned_sn || preview.value.normalized_sn
-    const { data: res } = await tecnicoInstalacion.instalar(clientId.value, sn)
-    installSuccess.value = true
-    installMessage.value = res.message ?? 'Instalación completada.'
-    installSummary.value = Array.isArray(res.summary) ? res.summary : []
-    client.value = res.data ?? client.value
+    await tecnicoInstalacion.preinstalar(clientId.value, sn)
+    await stopScanner()
+    router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
   } catch (e) {
-    const steps = e.response?.data?.summary
-      ?? e.response?.data?.steps?.provision?.data?.steps_summary
-      ?? e.response?.data?.data?.smartolt?.provisioning?.steps
-    if (Array.isArray(steps) && steps.length) {
-      installSummary.value = steps
-    }
-    error.value = e.response?.data?.message ?? 'No se pudo completar la instalación.'
+    if (await redirectIfPreinstalada()) return
+
+    const isTimeout = e.code === 'ECONNABORTED' || String(e.message ?? '').includes('timeout')
+    previewError.value = isTimeout
+      ? 'La operación tardó más de lo esperado. Verifique en SmartOLT si la ONU quedó registrada e intente de nuevo.'
+      : (e.response?.data?.message ?? 'No se pudo preinstalar la ONU en SmartOLT.')
   } finally {
-    installing.value = false
+    preinstalling.value = false
   }
 }
 
@@ -210,38 +214,19 @@ onBeforeUnmount(stopScanner)
       <span class="mx-1">/</span>
       <button type="button" class="hover:text-primary" @click="router.push('/tecnico/instalaciones')">Mis instalaciones</button>
       <span class="mx-1">/</span>
-      <span class="text-gray-600">Instalar</span>
+      <span class="text-gray-600">Escanear ONU</span>
     </nav>
 
     <ModuleHeader
       v-if="client"
-      eyebrow="Portal técnico"
-      :title="`Instalar — ${client.codigo || client.documento}`"
-      subtitle="Escanee la ONU, verifique el SN y pulse Instalar."
+      eyebrow="Portal técnico · Fase 2"
+      :title="`Escanear ONU — ${client.codigo || client.documento}`"
+      subtitle="Escanee el serial, confirme y pulse Preinstalar para registrar en SmartOLT."
     >
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="router.push('/tecnico/instalaciones')">Volver</button>
       </template>
     </ModuleHeader>
-
-    <div v-if="error" class="alert-error mb-3 space-y-2">
-      <p>{{ error }}</p>
-      <ul v-if="installSummary.length" class="bg-white/70 rounded-lg border border-red-100 divide-y divide-red-50">
-        <li
-          v-for="step in installSummary"
-          :key="step.key"
-          class="flex items-start gap-2 px-3 py-2 text-xs text-gray-700"
-        >
-          <span class="mt-0.5 shrink-0 w-4 text-center font-bold" :class="step.ok ? 'text-green-600' : 'text-red-600'">
-            {{ step.ok ? '✓' : '✗' }}
-          </span>
-          <span>
-            <span class="font-medium">{{ step.label }}</span>
-            <span class="text-gray-500"> — {{ step.detail }}</span>
-          </span>
-        </li>
-      </ul>
-    </div>
 
     <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando…</div>
 
@@ -250,57 +235,17 @@ onBeforeUnmount(stopScanner)
         <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Cliente</p>
         <h2 class="text-lg font-semibold text-gray-900">{{ client.nombre_razon_social }}</h2>
         <p class="text-sm text-gray-600 mt-1">DNI {{ client.documento }}</p>
-        <p v-if="client.direccion" class="text-sm text-gray-500 mt-1 line-clamp-2">{{ client.direccion }}</p>
         <div class="flex flex-wrap gap-2 mt-3">
           <span class="chip">{{ client.plan?.nombre ?? 'Sin plan' }}</span>
           <span class="chip">{{ formatMoney(client.precio_referencia) }}</span>
-          <span v-if="installationEstado" class="chip">{{ client.installation?.estado_label ?? installationEstado }}</span>
         </div>
       </section>
 
-      <div v-if="installSuccess" class="card-compact mb-4 border border-green-200 bg-green-50 space-y-3">
-        <div>
-          <p class="text-sm font-semibold text-green-800">Instalación completada</p>
-          <p class="text-xs text-green-900/80 mt-1">{{ installMessage }}</p>
-          <p class="text-xs text-gray-600 mt-1">El cliente ya puede usar el servicio. Puede volver al listado.</p>
-        </div>
-
-        <ul v-if="installSummary.length" class="bg-white/80 rounded-xl border border-green-100 divide-y divide-green-50">
-          <li
-            v-for="step in installSummary"
-            :key="step.key"
-            class="flex items-start gap-2 px-3 py-2 text-xs"
-          >
-            <span
-              class="mt-0.5 shrink-0 w-4 text-center font-bold"
-              :class="step.ok ? 'text-green-600' : step.optional ? 'text-amber-600' : 'text-red-600'"
-            >
-              {{ step.ok ? '✓' : step.optional ? '!' : '✗' }}
-            </span>
-            <span>
-              <span class="font-medium text-gray-800">{{ step.label }}</span>
-              <span class="text-gray-500"> — {{ step.detail }}</span>
-            </span>
-          </li>
-        </ul>
-
-        <button type="button" class="btn-primary !text-xs w-full" @click="router.push('/tecnico/instalaciones')">
-          Volver a mis instalaciones
-        </button>
-      </div>
-
-      <template v-else-if="!isCompleted">
+      <template v-if="!isCompleted">
         <section ref="scannerSectionRef" class="card-compact mb-4 space-y-3 scanner-section">
           <p class="text-sm font-medium text-gray-900">Escanear serial (SN)</p>
           <p class="text-xs text-gray-500">
-            Enfoque el <strong>código de barras horizontal</strong> debajo de la MAC (no el QR de WiFi). Mantenga firme unos segundos hasta que confirme la lectura.
-          </p>
-
-          <p
-            v-if="!cameraSecure"
-            class="text-xs text-amber-800 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2"
-          >
-            Está en HTTP. Algunos celulares bloquean la cámara; si no funciona, ingrese el SN manualmente.
+            Enfoque el <strong>código de barras horizontal</strong> debajo de la MAC (no el QR de WiFi).
           </p>
 
           <div v-show="scannerVisible" class="scanner-shell rounded-xl overflow-hidden">
@@ -318,9 +263,6 @@ onBeforeUnmount(stopScanner)
 
           <p v-if="scannerStarting" class="text-xs text-gray-500 text-center py-2">Iniciando cámara…</p>
           <p v-else-if="scannerActive && scannerEngine" class="text-[11px] text-green-700 text-center">{{ scannerEngine }}</p>
-          <p v-else-if="nativeScannerAvailable && !scannerActive" class="text-[11px] text-gray-400 text-center">
-            Su navegador soporta lectura rápida de Code128.
-          </p>
 
           <p v-if="scannerError" class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">{{ scannerError }}</p>
 
@@ -334,12 +276,7 @@ onBeforeUnmount(stopScanner)
             >
               {{ scannerStarting ? 'Abriendo cámara…' : 'Abrir cámara' }}
             </button>
-            <button
-              v-else
-              type="button"
-              class="btn-secondary !text-xs flex-1"
-              @click="stopScanner"
-            >
+            <button v-else type="button" class="btn-secondary !text-xs flex-1" @click="stopScanner">
               Cerrar cámara
             </button>
           </div>
@@ -354,12 +291,7 @@ onBeforeUnmount(stopScanner)
                 placeholder="48575443F35191AB"
                 @keyup.enter="lookupSn(manualSn)"
               />
-              <button
-                type="button"
-                class="btn-secondary !text-xs shrink-0"
-                :disabled="previewLoading"
-                @click="lookupSn(manualSn)"
-              >
+              <button type="button" class="btn-secondary !text-xs shrink-0" :disabled="previewLoading" @click="lookupSn(manualSn)">
                 {{ previewLoading ? '…' : 'Buscar' }}
               </button>
             </div>
@@ -370,17 +302,14 @@ onBeforeUnmount(stopScanner)
 
         <section v-if="preview?.found" class="card-compact mb-4 border border-indigo-100 bg-indigo-50/40 space-y-3">
           <div>
-            <p class="text-sm font-semibold text-gray-900">Verificación de ONU</p>
+            <p class="text-sm font-semibold text-gray-900">ONU encontrada</p>
             <p class="text-xs text-gray-600 mt-1">{{ formatPreviewHint(preview) }}</p>
           </div>
 
           <div class="bg-white rounded-xl border border-gray-100 p-3 space-y-3 text-sm">
             <div>
-              <span class="text-gray-500 text-xs block">Serial — compare con la etiqueta</span>
+              <span class="text-gray-500 text-xs block">Serial</span>
               <p class="font-mono text-base font-bold text-gray-900 break-all">{{ preview.normalized_sn }}</p>
-              <p v-if="preview.scanned_sn && preview.scanned_sn !== preview.normalized_sn" class="text-[11px] text-gray-400 mt-0.5">
-                Leído: {{ preview.scanned_sn }}
-              </p>
             </div>
             <div class="grid grid-cols-2 gap-2 text-xs">
               <div><span class="text-gray-500">Modelo</span><p class="font-medium">{{ preview.onu?.onu_type ?? '—' }}</p></div>
@@ -391,16 +320,16 @@ onBeforeUnmount(stopScanner)
           </div>
 
           <p class="text-xs text-gray-600">
-            Si el serial coincide con la ONU que tiene en mano, pulse <strong>Instalar servicio</strong>.
+            Si el serial coincide, pulse <strong>Preinstalar</strong> para registrar en SmartOLT y medir potencia.
           </p>
 
           <button
             type="button"
             class="btn-primary w-full !py-3 !text-sm font-semibold"
-            :disabled="installing"
-            @click="instalar"
+            :disabled="preinstalling"
+            @click="preinstalar"
           >
-            {{ installing ? 'Activando servicio…' : 'Instalar servicio' }}
+            {{ preinstalling ? 'Registrando en SmartOLT…' : 'Preinstalar' }}
           </button>
         </section>
       </template>
@@ -463,33 +392,10 @@ onBeforeUnmount(stopScanner)
   border-style: solid;
 }
 
-.scanner-frame__corner--tl {
-  top: -2px;
-  left: -2px;
-  border-width: 4px 0 0 4px;
-  border-radius: 8px 0 0 0;
-}
-
-.scanner-frame__corner--tr {
-  top: -2px;
-  right: -2px;
-  border-width: 4px 4px 0 0;
-  border-radius: 0 8px 0 0;
-}
-
-.scanner-frame__corner--bl {
-  bottom: -2px;
-  left: -2px;
-  border-width: 0 0 4px 4px;
-  border-radius: 0 0 0 8px;
-}
-
-.scanner-frame__corner--br {
-  bottom: -2px;
-  right: -2px;
-  border-width: 0 4px 4px 0;
-  border-radius: 0 0 8px 0;
-}
+.scanner-frame__corner--tl { top: -2px; left: -2px; border-width: 4px 0 0 4px; border-radius: 8px 0 0 0; }
+.scanner-frame__corner--tr { top: -2px; right: -2px; border-width: 4px 4px 0 0; border-radius: 0 8px 0 0; }
+.scanner-frame__corner--bl { bottom: -2px; left: -2px; border-width: 0 0 4px 4px; border-radius: 0 0 0 8px; }
+.scanner-frame__corner--br { bottom: -2px; right: -2px; border-width: 0 4px 4px 0; border-radius: 0 0 8px 0; }
 
 .scanner-hint {
   position: absolute;
@@ -499,7 +405,6 @@ onBeforeUnmount(stopScanner)
   text-align: center;
   font-size: 11px;
   color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
   padding: 0 12px;
 }
 
@@ -508,11 +413,5 @@ onBeforeUnmount(stopScanner)
   width: 100% !important;
   height: 100% !important;
   object-fit: cover !important;
-  display: block !important;
-}
-
-/* Ocultar máscara interna de html5-qrcode; usamos la nuestra */
-.scanner-shell :deep(#qr-shaded-region) {
-  display: none !important;
 }
 </style>

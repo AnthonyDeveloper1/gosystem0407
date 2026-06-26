@@ -150,7 +150,7 @@ async function confirmSolicitar() {
 }
 
 function goToInstalacion(row) {
-  router.push(`/tecnico/instalaciones/${row.client_id}/atender`)
+  router.push(`/tecnico/instalaciones/${row.client_id}/evidencias`)
 }
 
 let searchTimer = null

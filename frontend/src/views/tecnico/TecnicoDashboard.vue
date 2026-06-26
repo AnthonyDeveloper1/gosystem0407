@@ -250,7 +250,7 @@ onMounted(load)
 
         <ul v-else class="tecnico-dash__recent-list">
           <li v-for="row in recentItems" :key="row.id">
-            <RouterLink :to="`/tecnico/instalaciones/${row.id}/atender`" class="tecnico-dash__recent-item">
+            <RouterLink :to="`/tecnico/instalaciones/${row.id}/evidencias`" class="tecnico-dash__recent-item">
               <div class="tecnico-dash__recent-item-main">
                 <p class="tecnico-dash__recent-name">{{ row.nombre_razon_social }}</p>
                 <p class="tecnico-dash__recent-meta flex flex-wrap items-center gap-1">

@@ -71,6 +71,8 @@ class SmartoltPortalService
     /** @var array<int, string> */
     private const SIGNAL_FIELDS = ['signal_1310', 'signal', 'signal_1490'];
 
+    public const RX_THRESHOLD_DBM = -24.0;
+
     public function __construct(
         private readonly SmartoltService $smartoltService,
         private readonly SmartoltSettingsService $settingsService,
@@ -246,6 +248,26 @@ class SmartoltPortalService
             ];
 
             if (! $response['ok'] || $this->responseIndicatesSmartoltFailure($smartoltBody)) {
+                $stillPending = $this->findPendingOnuBySn($sn, true) !== null;
+                if (! $stillPending && $this->findConfiguredOnuBySn($sn, true) !== null) {
+                    Cache::forget(self::CACHE_PENDING);
+
+                    Log::info('SmartOLT authorize ONU recovered from configured check', ['sn' => $sn]);
+
+                    return [
+                        'success' => true,
+                        'message' => 'ONU autorizada en SmartOLT. Estado verificado tras respuesta ambigua.',
+                        'data'    => [
+                            'sn'               => $sn,
+                            'preset_id'        => $presetId,
+                            'preset_name'      => $preset['name'] ?? null,
+                            'smartolt_response'=> $this->summarizeAuthorizeResponse($smartoltBody, $response['raw_body']),
+                            'diagnostics'      => $diagnostics,
+                            'recovered'        => true,
+                        ],
+                    ];
+                }
+
                 $message = $smartoltMessage
                     ?? "SmartOLT rechazó la autorización (HTTP {$response['status']}).";
 
@@ -1663,35 +1685,61 @@ class SmartoltPortalService
      *
      * @return array<string, mixed>|null
      */
-    public function findOnuBySn(string $sn, bool $refreshIfMissing = true): ?array
+    public function findOnuBySn(string $sn, bool $refreshIfMissing = true, bool $preferPending = false): ?array
     {
         $scanned = OnuSerialNormalizer::sanitize($sn);
         if ($scanned === '') {
             return null;
         }
 
-        foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
-            $pending = $this->findPendingOnuBySn($candidate, $refreshIfMissing);
-            if ($pending !== null) {
-                $pending['lookup_source'] = 'pending';
-                $pending['matched_sn'] = $candidate;
-                $pending['scanned_sn'] = $scanned;
+        $candidates = OnuSerialNormalizer::candidates($scanned);
 
-                return $pending;
+        $resolvePending = function () use ($candidates, $refreshIfMissing, $scanned): ?array {
+            foreach ($candidates as $candidate) {
+                $pending = $this->findPendingOnuBySn($candidate, $refreshIfMissing);
+                if ($pending !== null) {
+                    $pending['lookup_source'] = 'pending';
+                    $pending['matched_sn'] = $candidate;
+                    $pending['scanned_sn'] = $scanned;
+                    $pending['already_authorized'] = false;
+
+                    return $pending;
+                }
             }
+
+            return null;
+        };
+
+        $resolveConfigured = function () use ($candidates, $refreshIfMissing, $scanned): ?array {
+            foreach ($candidates as $candidate) {
+                $configured = $this->findConfiguredOnuBySn($candidate, $refreshIfMissing);
+                if ($configured !== null) {
+                    $configured['matched_sn'] = $candidate;
+                    $configured['scanned_sn'] = $scanned;
+
+                    return $configured;
+                }
+            }
+
+            return null;
+        };
+
+        if ($preferPending) {
+            return $resolvePending() ?? $resolveConfigured();
         }
 
-        foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
-            $configured = $this->findConfiguredOnuBySn($candidate, $refreshIfMissing);
-            if ($configured !== null) {
-                $configured['matched_sn'] = $candidate;
-                $configured['scanned_sn'] = $scanned;
+        // Lectura de potencia: priorizar configuradas (evita API de pendientes).
+        return $resolveConfigured() ?? $resolvePending();
+    }
 
-                return $configured;
-            }
-        }
-
-        return null;
+    /**
+     * ONU para flujo de instalación: si sigue pendiente en la OLT, no usar caché de autorizada.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findOnuBySnForInstall(string $sn, bool $refreshIfMissing = true): ?array
+    {
+        return $this->findOnuBySn($sn, $refreshIfMissing, true);
     }
 
     /**
@@ -1716,6 +1764,110 @@ class SmartoltPortalService
         }
 
         return null;
+    }
+
+    /**
+     * Lectura en vivo de la ONU autorizada en su PON exacto (olt/board/port + SN).
+     * Evita el caché masivo que puede devolver signal_1310 desactualizado.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findAuthorizedOnuLiveByPon(
+        string $sn,
+        string $oltId,
+        string $board,
+        string $port,
+    ): ?array {
+        $this->assertIntegrationReady();
+
+        $sn = strtoupper(trim($sn));
+        $oltId = trim($oltId);
+        $board = trim($board);
+        $port = trim($port);
+
+        if ($sn === '' || $oltId === '' || $board === '' || $port === '') {
+            return null;
+        }
+
+        try {
+            $response = $this->requestConfiguredOnusFiltered($oltId, $board, $port);
+            $body = $response['body'];
+
+            if (! ($response['ok'] ?? false) || $this->responseIndicatesSmartoltFailure($body)) {
+                return null;
+            }
+
+            $rawItems = $this->extractResponseList($body);
+            foreach ($rawItems as $raw) {
+                if (! is_array($raw)) {
+                    continue;
+                }
+
+                $candidate = strtoupper(trim((string) (
+                    $raw['sn'] ?? $raw['serial'] ?? $raw['onu_sn'] ?? $raw['mac'] ?? ''
+                )));
+
+                if ($candidate !== $sn && ! OnuSerialNormalizer::matches($candidate, $sn)) {
+                    continue;
+                }
+
+                $onu = $this->configuredRawToLinkableOnu($raw);
+                $onu['lookup_source'] = 'configured_live_pon';
+                $onu['matched_sn'] = $candidate;
+                $onu['scanned_sn'] = $sn;
+
+                return $onu;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('SmartOLT live ONU signal fetch failed', [
+                'sn'      => $sn,
+                'olt_id'  => $oltId,
+                'board'   => $board,
+                'port'    => $port,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{ok: bool, status: int, body: array<string, mixed>|null, raw_body: string|null}
+     */
+    private function requestConfiguredOnusFiltered(string $oltId, string $board, string $port): array
+    {
+        $setting = $this->settingsService->get();
+        $apiKey = $setting->decrypted_api_key;
+        $baseUrl = $this->smartoltService->resolveBaseUrl($setting->base_url);
+
+        if (empty($apiKey) || $baseUrl === null) {
+            throw new RuntimeException('SmartOLT no está configurado correctamente.');
+        }
+
+        $url = $this->smartoltService->buildApiUrl($baseUrl, self::CONFIGURED_PATH);
+        $url .= '?' . http_build_query([
+            'olt_id' => $oltId,
+            'board'  => $board,
+            'port'   => $port,
+        ]);
+
+        $http = Http::acceptJson()
+            ->withHeaders($this->smartoltService->buildHeaders($apiKey))
+            ->timeout(45);
+
+        if (app()->environment('local')) {
+            $http = $http->withoutVerifying();
+        }
+
+        $response = $http->get($url);
+        $rawBody = $response->body();
+
+        return [
+            'ok'       => $response->successful(),
+            'status'   => $response->status(),
+            'body'     => $response->json(),
+            'raw_body' => is_string($rawBody) ? $rawBody : null,
+        ];
     }
 
     /**
@@ -1804,6 +1956,9 @@ class SmartoltPortalService
             'onu_type'            => $raw['onu_type'] ?? $raw['onu_type_name'] ?? $raw['onu_model'] ?? null,
             'status'              => 'Autorizada',
             'authorization_date'  => $authDate,
+            'signal_1310'         => $raw['signal_1310'] ?? null,
+            'signal_1490'         => $raw['signal_1490'] ?? null,
+            'signal'              => $raw['signal'] ?? null,
             'lookup_source'       => 'configured',
             'already_authorized'  => true,
             'raw'                 => $this->summarizePendingOnuRaw($raw),
@@ -1827,6 +1982,9 @@ class SmartoltPortalService
             'onu_type'           => $item['onu_type'] ?? null,
             'status'             => $item['status'] ?? 'Autorizada',
             'authorization_date' => $item['authorization_date'] ?? null,
+            'signal_1310'        => $item['signal_1310'] ?? ($item['raw']['signal_1310'] ?? null),
+            'signal_1490'        => $item['signal_1490'] ?? ($item['raw']['signal_1490'] ?? null),
+            'signal'             => $item['signal'] ?? ($item['raw']['signal'] ?? null),
             'lookup_source'      => 'configured',
             'already_authorized' => true,
             'raw'                => $item,
@@ -2155,6 +2313,123 @@ class SmartoltPortalService
             'raw'      => $rawStatus,
             'token'    => $token,
             'category' => $category,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>
+     */
+    public function resolveDualRxSignal(array $raw): array
+    {
+        $onuMeta = $this->resolveSignalMetaFromField($raw, 'signal_1310');
+        if (! ($onuMeta['has_reading'] ?? false)) {
+            $onuMeta = $this->resolveSignalMetaFromField($raw, 'signal');
+        }
+        $oltMeta = $this->resolveSignalMetaFromField($raw, 'signal_1490');
+
+        $hasOnu = (bool) ($onuMeta['has_reading'] ?? false);
+        $hasOlt = (bool) ($oltMeta['has_reading'] ?? false);
+        $hasBoth = $hasOnu && $hasOlt;
+        $hasAny = $hasOnu || $hasOlt;
+        $threshold = self::RX_THRESHOLD_DBM;
+        $ok = $hasBoth
+            && $onuMeta['dbm'] !== null
+            && $oltMeta['dbm'] !== null
+            && $onuMeta['dbm'] > $threshold
+            && $oltMeta['dbm'] > $threshold;
+
+        return [
+            'has_reading'       => $hasAny,
+            'has_both_readings' => $hasBoth,
+            'ok'                => $ok,
+            'threshold_dbm'     => $threshold,
+            'onu'               => $onuMeta,
+            'olt'               => $oltMeta,
+            'display'           => match (true) {
+                $hasBoth => sprintf(
+                    'Señal Rx ONU/OLT: %s / %s',
+                    $onuMeta['display'] ?? '—',
+                    $oltMeta['display'] ?? '—',
+                ),
+                $hasOnu => sprintf('Señal Rx ONU: %s (esperando lectura OLT)', $onuMeta['display'] ?? '—'),
+                $hasOlt => sprintf('Señal Rx OLT: %s (esperando lectura ONU)', $oltMeta['display'] ?? '—'),
+                default => null,
+            },
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $onu
+     * @return array<string, mixed>
+     */
+    public function resolveDualRxForOnu(?array $onu): array
+    {
+        if ($onu === null) {
+            return $this->emptyDualRxSignal();
+        }
+
+        $raw = [];
+        foreach (['signal_1310', 'signal_1490', 'signal'] as $field) {
+            if (array_key_exists($field, $onu) && $onu[$field] !== null && $onu[$field] !== '') {
+                $raw[$field] = $onu[$field];
+            } elseif (is_array($onu['raw'] ?? null) && array_key_exists($field, $onu['raw'])) {
+                $raw[$field] = $onu['raw'][$field];
+            }
+        }
+
+        if ($raw === []) {
+            return $this->emptyDualRxSignal();
+        }
+
+        return $this->resolveDualRxSignal($raw);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emptyDualRxSignal(): array
+    {
+        return [
+            'has_reading'       => false,
+            'has_both_readings' => false,
+            'ok'                => false,
+            'threshold_dbm'     => self::RX_THRESHOLD_DBM,
+            'onu'               => $this->emptySignalMeta('signal_1310'),
+            'olt'               => $this->emptySignalMeta('signal_1490'),
+            'display'           => null,
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $raw
+     * @return array{has_reading: bool, dbm: ?float, display: ?string, field: string}
+     */
+    private function resolveSignalMetaFromField(array $raw, string $field): array
+    {
+        $value = $raw[$field] ?? null;
+        if (! $this->isValidSignalValue($value)) {
+            return $this->emptySignalMeta($field);
+        }
+
+        return [
+            'has_reading' => true,
+            'dbm'         => $this->parseSignalDbm($value),
+            'display'     => $this->formatSignal($value),
+            'field'       => $field,
+        ];
+    }
+
+    /**
+     * @return array{has_reading: bool, dbm: null, display: null, field: string}
+     */
+    private function emptySignalMeta(string $field): array
+    {
+        return [
+            'has_reading' => false,
+            'dbm'         => null,
+            'display'     => null,
+            'field'       => $field,
         ];
     }
 

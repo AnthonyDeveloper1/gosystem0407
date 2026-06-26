@@ -101,7 +101,7 @@ class SmartoltOnuProvisioningService
         }
 
         $mikrotikStep = null;
-        if (($config['provision_mikrotik_rb'] ?? true) && $client->tecnologia === 'pppoe' && $client->router && ! $hasError) {
+        if (($config['provision_mikrotik_rb'] ?? true) && $client->tecnologia === 'pppoe' && $client->router) {
             $mikrotikStep = $this->runMikrotikStep($client);
             $steps[] = $mikrotikStep;
             $hasError = $hasError || ! ($mikrotikStep['success'] ?? false);
@@ -349,6 +349,7 @@ class SmartoltOnuProvisioningService
             }
 
             $profile = $this->resolveClientPppoeProfile($client);
+            $comment = $this->resolvePppoeComment($client);
 
             if ($this->mikrotikPppoe->secretExists($router, (string) $client->mikrotik_user)) {
                 $result = $this->mikrotikPppoe->updatePppoeSecret(
@@ -357,6 +358,7 @@ class SmartoltOnuProvisioningService
                     (string) $client->mikrotik_password,
                     $profile,
                     $client->ip_address,
+                    $comment,
                 );
                 $action = 'updated';
             } else {
@@ -366,6 +368,7 @@ class SmartoltOnuProvisioningService
                     (string) $client->mikrotik_password,
                     $profile,
                     $client->ip_address,
+                    $comment,
                 );
                 $action = 'created';
             }
@@ -433,6 +436,67 @@ class SmartoltOnuProvisioningService
         $client->save();
 
         return $profile;
+    }
+
+    /**
+     * Registra o actualiza el secret PPPoE en MikroTik RB (independiente de pasos SmartOLT).
+     *
+     * @return array<string, mixed>
+     */
+    public function provisionMikrotikRb(Installation $installation, ?User $actor = null): array
+    {
+        $installation->loadMissing(['client.router', 'client.pppoePlan']);
+        $client = $installation->client;
+        if (! $client) {
+            throw new RuntimeException('La instalación no tiene cliente asociado.');
+        }
+
+        if ($client->tecnologia !== 'pppoe') {
+            return [
+                'success' => true,
+                'message' => 'Cliente sin tecnología PPPoE.',
+                'data'    => ['step' => null],
+            ];
+        }
+
+        if (! $client->router) {
+            throw new RuntimeException('El cliente no tiene router MikroTik asignado.');
+        }
+
+        if (empty($client->mikrotik_user) || empty($client->mikrotik_password)) {
+            throw new RuntimeException('Faltan credenciales PPPoE del cliente.');
+        }
+
+        $step = $this->runMikrotikStep($client);
+        $response = is_array($installation->smartolt_provisioning_response)
+            ? $installation->smartolt_provisioning_response
+            : [];
+        $steps = is_array($response['steps'] ?? null) ? $response['steps'] : [];
+        $steps = array_values(array_filter(
+            $steps,
+            fn ($row) => is_array($row) && ($row['key'] ?? '') !== 'mikrotik_rb',
+        ));
+        $steps[] = $step;
+
+        $installation->update([
+            'smartolt_provisioning_response' => array_merge($response, [
+                'mikrotik_at' => now()->toIso8601String(),
+                'actor_id'    => $actor?->id,
+                'steps'       => $steps,
+            ]),
+            'error_mikrotik' => ($step['success'] ?? false) ? null : ($step['message'] ?? 'Error MikroTik'),
+        ]);
+
+        return [
+            'success' => (bool) ($step['success'] ?? false),
+            'message' => (string) ($step['message'] ?? ''),
+            'data'    => ['step' => $step],
+        ];
+    }
+
+    private function resolvePppoeComment(Client $client): string
+    {
+        return mb_strtoupper(trim($client->nombre_completo));
     }
 
     /**

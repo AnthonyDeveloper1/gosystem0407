@@ -105,7 +105,13 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('tickets/{ticket}/en-camino', [TechnicianPortalController::class, 'ticketEnCamino']);
         Route::post('tickets/{ticket}/en-sitio', [TechnicianPortalController::class, 'ticketEnSitio']);
         Route::post('tickets/{ticket}/finalizar', [TechnicianPortalController::class, 'ticketFinalizar']);
+        Route::get('instalaciones/{client}/fase', [TechnicianPortalController::class, 'faseMovil']);
+        Route::get('instalaciones/{client}/evidencias', [TechnicianPortalController::class, 'evidenciasStatus']);
+        Route::post('instalaciones/{client}/evidencias', [TechnicianPortalController::class, 'completarEvidencias']);
         Route::get('instalaciones/{client}/onu-preview', [TechnicianPortalController::class, 'onuPreview']);
+        Route::post('instalaciones/{client}/preinstalar', [TechnicianPortalController::class, 'preinstalar']);
+        Route::get('instalaciones/{client}/preinstalacion', [TechnicianPortalController::class, 'estadoPreinstalacion']);
+        Route::post('instalaciones/{client}/finalizar', [TechnicianPortalController::class, 'finalizar']);
         Route::post('instalaciones/{client}/instalar', [TechnicianPortalController::class, 'instalar']);
     });
 

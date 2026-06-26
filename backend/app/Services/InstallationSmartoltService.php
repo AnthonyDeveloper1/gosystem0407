@@ -58,7 +58,7 @@ class InstallationSmartoltService
             throw new RuntimeException('Debe indicar el SN/MAC de la ONU.');
         }
 
-        $onu = $this->smartoltPortal->findOnuBySn($sn, true);
+        $onu = $this->smartoltPortal->findOnuBySnForInstall($sn, true);
         if ($onu === null) {
             throw new RuntimeException(
                 "La ONU {$sn} no está pendiente ni autorizada en SmartOLT. Verifique el SN o autorícela en el portal SmartOLT."
@@ -70,7 +70,8 @@ class InstallationSmartoltService
             $canonicalSn = OnuSerialNormalizer::primary($sn);
         }
 
-        $alreadyAuthorized = ($onu['already_authorized'] ?? false) === true;
+        $stillPending = $this->smartoltPortal->findPendingOnuBySn($canonicalSn, true) !== null;
+        $alreadyAuthorized = ! $stillPending && ($onu['already_authorized'] ?? false) === true;
         $authorizedAt = $alreadyAuthorized ? $this->resolveAuthorizationTimestamp($onu) : null;
 
         $installation->update([
@@ -94,7 +95,8 @@ class InstallationSmartoltService
         $fresh = $installation->fresh();
         $assignment = $this->networkAssignment->assignFromInstallation($fresh);
 
-        if ($alreadyAuthorized) {
+        $skipSideEffects = (bool) ($input['skip_side_effects'] ?? false);
+        if ($alreadyAuthorized && ! $skipSideEffects) {
             $fresh = $this->maybeAutoRegisterMikrotik($fresh);
         }
 
@@ -139,6 +141,7 @@ class InstallationSmartoltService
     public function authorizeOnu(Installation $installation, array $input): array
     {
         $this->assertInstallationAllowsSmartolt($installation);
+        $skipSideEffects = (bool) ($input['skip_side_effects'] ?? false);
 
         $sn = strtoupper(trim((string) ($installation->smartolt_sn ?? '')));
         if ($sn === '') {
@@ -157,7 +160,7 @@ class InstallationSmartoltService
                 $installation = $installation->fresh();
             }
 
-            return $this->performPendingOnuAuthorization($installation, $sn, $input);
+            return $this->performPendingOnuAuthorization($installation, $sn, $input, $skipSideEffects);
         }
 
         if ($installation->smartolt_authorized_at !== null) {
@@ -177,10 +180,14 @@ class InstallationSmartoltService
                 ],
             ]);
 
+            $fresh = $skipSideEffects
+                ? $installation->fresh()
+                : $this->maybeAutoRegisterMikrotik($installation->fresh());
+
             return [
                 'success' => true,
                 'message' => 'ONU ya estaba autorizada en SmartOLT. Estado sincronizado en la instalación.',
-                'data'    => $this->formatResponseData($this->maybeAutoProvision($installation->fresh())),
+                'data'    => $this->formatResponseData($this->maybeAutoProvision($fresh)),
             ];
         }
 
@@ -191,8 +198,12 @@ class InstallationSmartoltService
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
      */
-    private function performPendingOnuAuthorization(Installation $installation, string $sn, array $input): array
-    {
+    private function performPendingOnuAuthorization(
+        Installation $installation,
+        string $sn,
+        array $input,
+        bool $skipSideEffects = false,
+    ): array {
         $installation->loadMissing('client:id,nombres,apellidos,direccion');
 
         $clientName = $this->resolveClientFullName($installation->client);
@@ -237,13 +248,19 @@ class InstallationSmartoltService
 
         Cache::forget('smartolt.portal.pending_onus.v1');
 
-        $config = app(SmartoltSettingsService::class)->getProvisioningConfig();
+        $installation = $skipSideEffects
+            ? $installation->fresh()
+            : $this->maybeAutoRegisterMikrotik($installation->fresh());
 
-        if ($config['auto_provision_after_authorize'] ?? false) {
-            try {
-                $this->provisioning->provisionInstallation($installation, null, false);
-            } catch (\Throwable) {
-                // El estado queda registrado en smartolt_provisioning_response.
+        if (! $skipSideEffects) {
+            $config = app(SmartoltSettingsService::class)->getProvisioningConfig();
+
+            if ($config['auto_provision_after_authorize'] ?? false) {
+                try {
+                    $this->provisioning->provisionInstallation($installation, null, false);
+                } catch (\Throwable) {
+                    // El estado queda registrado en smartolt_provisioning_response.
+                }
             }
         }
 

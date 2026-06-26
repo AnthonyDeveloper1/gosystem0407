@@ -7,6 +7,7 @@ import InstallationStatusBadge from '@/components/instalaciones/InstallationStat
 import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import InstalacionesSolicitudesTecnicos from '@/components/instalaciones/InstalacionesSolicitudesTecnicos.vue'
 import installationsApi from '@/services/installations'
+import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import api from '@/services/api'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima } from '@/utils/dateFormat'
@@ -422,8 +423,19 @@ function resetActionForms(row) {
   cancelarForm.motivo = ''
 }
 
-function goToAtender(row) {
-  router.push(`${listBasePath.value}/${row.id}/atender`)
+async function goToAtender(row) {
+  const base = `${listBasePath.value}/${row.id}`
+  if (!tecnicoMode.value) {
+    router.push(`${base}/atender`)
+    return
+  }
+  try {
+    const { data: res } = await tecnicoInstalacion.fase(row.id)
+    router.push(res.data?.path ?? `${base}/evidencias`)
+  } catch {
+    const ready = row.installation?.evidencias_campo_at
+    router.push(ready ? `${base}/atender` : `${base}/evidencias`)
+  }
 }
 
 function openAction(type, row) {
@@ -436,7 +448,7 @@ function openAction(type, row) {
     return
   }
   if (tecnicoMode.value && type === 'ficha') {
-    router.push(`${listBasePath.value}/${row.id}/atender`)
+    goToAtender(row)
     return
   }
   if (type === 'eliminar' && isCompletedInstallation(row)) {

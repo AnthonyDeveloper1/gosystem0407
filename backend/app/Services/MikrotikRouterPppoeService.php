@@ -39,6 +39,7 @@ class MikrotikRouterPppoeService
         string $password,
         string $profile,
         ?string $remoteAddress = null,
+        ?string $comment = null,
     ): array {
         if ($this->secretExists($router, $username)) {
             throw new RuntimeException("El usuario PPPoE '{$username}' ya existe en el router.");
@@ -70,6 +71,11 @@ class MikrotikRouterPppoeService
 
         if ($remoteAddress) {
             $params['remote-address'] = $remoteAddress;
+        }
+
+        $comment = $this->normalizeComment($comment);
+        if ($comment !== null) {
+            $params['comment'] = $comment;
         }
 
         $this->sendCommand($router, '/ppp/secret/add', $params);
@@ -145,6 +151,7 @@ class MikrotikRouterPppoeService
         string $password,
         string $profile,
         ?string $remoteAddress = null,
+        ?string $comment = null,
     ): array {
         if ($this->isMock($router)) {
             Log::info('MikroTik mock: PPPoE secret updated', ['router_id' => $router->id, 'username' => $username]);
@@ -168,10 +175,25 @@ class MikrotikRouterPppoeService
             $params['remote-address'] = $remoteAddress;
         }
 
+        $comment = $this->normalizeComment($comment);
+        if ($comment !== null) {
+            $params['comment'] = $comment;
+        }
+
         $this->sendCommand($router, '/ppp/secret/set', $params);
         $this->removeActiveConnection($router, $username);
 
         return ['success' => true, 'username' => $username];
+    }
+
+    private function normalizeComment(?string $comment): ?string
+    {
+        $value = trim((string) $comment);
+        if ($value === '') {
+            return null;
+        }
+
+        return mb_substr($value, 0, 64);
     }
 
     public function suspendByAddressList(MikrotikRouter $router, string $ip, ?string $comment = null): array
