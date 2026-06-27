@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Client;
 use App\Models\Installation;
+use App\Models\Prospect;
 use App\Models\User;
 use App\Support\InstallationBucket;
 use App\Support\InstallationCode;
@@ -91,6 +92,80 @@ class InstallationService
                 })
                 ->count(),
         ];
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listForTechnician(User $technician, array $filters = []): array
+    {
+        $search = trim((string) ($filters['search'] ?? $filters['q'] ?? ''));
+
+        $query = Client::query()
+            ->with([
+                'router:id,name',
+                'pppoePlan:id,nombre,precio_total',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+                'installations.tecnico:id,name',
+                'installations.finalizedBy:id,name',
+            ])
+            ->whereNotIn('estado', ['rechazada', 'cancelada', 'baja'])
+            ->whereHas('installations', function (Builder $install) use ($technician) {
+                $install->where('tecnico_id', $technician->id);
+            });
+
+        if ($search !== '') {
+            $like = '%' . addcslashes($search, '%_\\') . '%';
+            $query->where(function (Builder $q) use ($like) {
+                $q->where('nombres', 'ilike', $like)
+                    ->orWhere('apellidos', 'ilike', $like)
+                    ->orWhere('dni', 'ilike', $like)
+                    ->orWhere('telefono_1', 'ilike', $like)
+                    ->orWhere('direccion', 'ilike', $like)
+                    ->orWhere('codigo', 'ilike', $like);
+            });
+        }
+
+        return $query
+            ->orderByDesc('updated_at')
+            ->get()
+            ->map(fn (Client $client) => $this->formatTechnicianListItem($client))
+            ->values()
+            ->all();
+    }
+
+    public function profileStatsForTechnician(User $technician): array
+    {
+        return $this->summaryForTechnician($technician);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function recentCompletedForTechnician(User $technician, int $limit = 10): array
+    {
+        $installations = Installation::query()
+            ->where('tecnico_id', $technician->id)
+            ->whereIn('estado', ['finalizado', 'completado'])
+            ->with(['client.router:id,name', 'client.pppoePlan:id,nombre,precio_total', 'tecnico:id,name', 'finalizedBy:id,name'])
+            ->orderByDesc('instalado_at')
+            ->orderByDesc('updated_at')
+            ->limit($limit)
+            ->get();
+
+        return $installations
+            ->map(function (Installation $installation) {
+                $client = $installation->client;
+                if (! $client) {
+                    return null;
+                }
+                $client->setRelation('installations', collect([$installation]));
+
+                return $this->formatTechnicianListItem($client);
+            })
+            ->filter()
+            ->values()
+            ->all();
     }
 
     public function showForUser(Client $client, User $user): array
@@ -855,6 +930,52 @@ class InstallationService
     private function resolveClientFullName(Client $client): string
     {
         return trim($client->nombres . ' ' . ($client->apellidos ?? ''));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatTechnicianListItem(Client $client): array
+    {
+        $installation = $client->installations->first();
+        $prospect = Prospect::query()
+            ->where('client_id', $client->id)
+            ->whereNotNull('fecha_tentativa_instalacion')
+            ->latest('id')
+            ->first();
+
+        $codes = InstallationCode::resolveForClient($installation, $client);
+
+        return [
+            'id'                         => $client->id,
+            'codigo'                     => $codes['codigo'],
+            'ot_code'                    => $codes['ot_code'],
+            'nombre_razon_social'        => $this->resolveClientFullName($client),
+            'tipo_documento'             => $client->tipo_documento,
+            'documento'                  => $client->dni,
+            'email'                      => $client->email,
+            'telefono_1'                 => $client->telefono_1,
+            'direccion'                  => $client->direccion,
+            'distrito'                   => $client->distrito,
+            'estado'                     => $client->estado,
+            'service_status'             => $client->service_status,
+            'tecnologia'                 => $client->tecnologia,
+            'modo_cobro'                 => $client->modo_cobro,
+            'precio_referencia'          => $client->precio_referencia ? (float) $client->precio_referencia : null,
+            'usuario_pppoe'              => $client->mikrotik_user,
+            'ip_address'                 => $client->ip_address,
+            'router'                     => $client->router ? ['id' => $client->router->id, 'name' => $client->router->name] : null,
+            'plan'                       => $client->pppoePlan ? [
+                'id'     => $client->pppoePlan->id,
+                'nombre' => $client->pppoePlan->nombre,
+            ] : null,
+            'installation'               => InstallationPresenter::embed($installation),
+            'fecha_tentativa_ventas'     => $prospect?->fecha_tentativa_instalacion?->format('d/m/Y'),
+            'fecha_tentativa_ventas_iso' => $prospect?->fecha_tentativa_instalacion?->toDateString(),
+            'turno_tentativa_ventas'     => $prospect?->turno_tentativo_instalacion,
+            'turno_tentativa_ventas_label' => Installation::turnoLabel($prospect?->turno_tentativo_instalacion),
+            'created_at'                 => $client->created_at?->toIso8601String(),
+        ];
     }
 
     private function formatListItem(Client $client): array

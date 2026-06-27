@@ -5,6 +5,10 @@ export default {
     return api.get('/tecnico/resumen')
   },
 
+  listInstalaciones(params = {}) {
+    return api.get('/tecnico/instalaciones', { params })
+  },
+
   perfil() {
     return api.get('/tecnico/perfil')
   },

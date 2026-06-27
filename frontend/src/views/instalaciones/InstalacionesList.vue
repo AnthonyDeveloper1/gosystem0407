@@ -808,21 +808,26 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const listParams = tecnicoMode.value ? {} : { bucket: activeBucket.value }
-    const requests = [
-      installationsApi.list(listParams),
-      installationsApi.summary().catch(() => ({ data: { data: { pendientes_count: 0, items: [] } } })),
-    ]
     if (tecnicoMode.value) {
-      requests.push(tecnicoApi.resumen().catch(() => ({ data: { data: null } })))
-    }
-    const results = await Promise.all(requests)
-    const listRes = results[0]
-    const summaryRes = results[1]
-    rows.value = listRes.data?.data ?? listRes.data ?? []
-    pendingSummary.value = summaryRes.data?.data ?? summaryRes.data ?? { pendientes_count: 0, items: [] }
-    if (tecnicoMode.value) {
-      tecnicoJornadaStats.value = results[2]?.data?.data ?? null
+      const params = {}
+      const q = search.value.trim()
+      if (q) params.q = q
+      const [listRes, summaryRes, resumenRes] = await Promise.all([
+        tecnicoApi.listInstalaciones(params),
+        installationsApi.summary().catch(() => ({ data: { data: { pendientes_count: 0, items: [] } } })),
+        tecnicoApi.resumen().catch(() => ({ data: { data: null } })),
+      ])
+      rows.value = listRes.data?.data ?? []
+      pendingSummary.value = summaryRes.data?.data ?? summaryRes.data ?? { pendientes_count: 0, items: [] }
+      tecnicoJornadaStats.value = resumenRes.data?.data ?? null
+    } else {
+      const listParams = { bucket: activeBucket.value }
+      const [listRes, summaryRes] = await Promise.all([
+        installationsApi.list(listParams),
+        installationsApi.summary().catch(() => ({ data: { data: { pendientes_count: 0, items: [] } } })),
+      ])
+      rows.value = listRes.data?.data ?? listRes.data ?? []
+      pendingSummary.value = summaryRes.data?.data ?? summaryRes.data ?? { pendientes_count: 0, items: [] }
     }
     selectedIds.value = new Set()
   } catch {
@@ -832,10 +837,26 @@ async function load() {
   }
 }
 
+function applyTecnicoTabFromRoute() {
+  if (!tecnicoMode.value) return
+  const tab = String(route.query.tab ?? '').trim()
+  if (tab && tecnicoEstadoTabs.some((item) => item.key === tab)) {
+    tecnicoEstadoFilter.value = tab
+  }
+}
+
 onMounted(async () => {
   await loadCatalog()
+  applyTecnicoTabFromRoute()
   await load()
 })
+
+watch(
+  () => route.query.tab,
+  () => {
+    if (tecnicoMode.value) applyTecnicoTabFromRoute()
+  },
+)
 
 watch(
   () => route.path,
@@ -857,7 +878,7 @@ watch(
 </script>
 
 <template>
-  <div class="page-content" :class="{ 'tecnico-module tecnico-instalaciones': tecnicoMode }" data-module="app">
+  <div class="page-content" :class="{ 'tecnico-module tecnico-module--wide tecnico-instalaciones': tecnicoMode }" data-module="app">
     <ModuleHeader
       :eyebrow="tecnicoMode ? 'Portal técnico' : 'Instalaciones'"
       :title="pageTitle"
@@ -1710,7 +1731,7 @@ watch(
 
 .tecnico-inst-panel__bar {
   height: 3px;
-  background: linear-gradient(90deg, #3b82f6, #6366f1);
+  background: linear-gradient(90deg, #4f46e5, #2563eb, #0ea5e9);
 }
 
 .tecnico-inst-panel__inner {
@@ -1877,8 +1898,8 @@ watch(
 }
 
 .tecnico-inst-filters__tab--active {
-  border-color: var(--go-primary, #2563eb);
-  background: var(--go-primary, #2563eb);
+  border-color: #6366f1;
+  background: linear-gradient(180deg, #4f46e5, #2563eb);
   color: #fff;
 }
 

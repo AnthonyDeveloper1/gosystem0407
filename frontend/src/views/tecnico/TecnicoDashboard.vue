@@ -1,15 +1,16 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import tecnicoApi from '@/services/tecnico'
-import clientsApi from '@/services/clients'
 import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
 import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import { useAuthStore } from '@/store/auth'
 import { formatDateLima, LIMA_TIMEZONE } from '@/utils/dateFormat'
 import { displayInstallationEstado } from '@/lib/installationBuckets'
+import { navigateToInstalacionFase } from '@/composables/useTecnicoNavigation'
 
 const auth = useAuthStore()
+const router = useRouter()
 const loading = ref(true)
 const error = ref('')
 
@@ -104,16 +105,20 @@ function rowFecha(row) {
   return f ? formatDateLima(f) : null
 }
 
+async function openInstalacion(clientId) {
+  await navigateToInstalacionFase(clientId, router)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [resumenRes, altasRes, ticketsRes, activosRes, clientsRes] = await Promise.all([
+    const [resumenRes, altasRes, ticketsRes, activosRes, instRes] = await Promise.all([
       tecnicoApi.resumen(),
       tecnicoApi.listAltasDisponibles().catch(() => ({ data: { data: { summary: {} } } })),
       tecnicoApi.ticketsResumen().catch(() => ({ data: { data: {} } })),
       tecnicoApi.ticketsActivos().catch(() => ({ data: { data: { items: [] } } })),
-      clientsApi.list().catch(() => ({ data: { data: [] } })),
+      tecnicoApi.listInstalaciones().catch(() => ({ data: { data: [] } })),
     ])
 
     inst.value = { ...inst.value, ...(resumenRes.data?.data ?? {}) }
@@ -121,7 +126,7 @@ async function load() {
     tickets.value = { ...tickets.value, ...(ticketsRes.data?.data ?? {}) }
     ticketsActivos.value = (activosRes.data?.data?.items ?? []).slice(0, 3)
 
-    const clients = clientsRes.data?.data ?? clientsRes.data ?? []
+    const clients = instRes.data?.data ?? []
     proximasInst.value = [...clients]
       .filter((r) => !['Finalizado', 'Completada', 'Instalada', 'Rechazada', 'Cancelada'].includes(displayEstado(r)))
       .sort((a, b) => estadoPriority(a) - estadoPriority(b))
@@ -193,7 +198,7 @@ onMounted(load)
             <p class="tecnico-dash__list-title">Próximas en tu bandeja</p>
             <ul class="tecnico-dash__list">
               <li v-for="row in proximasInst" :key="row.id">
-                <RouterLink :to="`/tecnico/instalaciones/${row.id}/evidencias`" class="tecnico-dash__list-item">
+                <button type="button" class="tecnico-dash__list-item" @click="openInstalacion(row.id)">
                   <div class="tecnico-dash__list-main">
                     <InstallationCodeBadge :codigo="rowCodigo(row)" :ot-code="rowOt(row)" />
                     <span class="tecnico-dash__list-name">{{ row.nombre_razon_social }}</span>
@@ -202,7 +207,7 @@ onMounted(load)
                     <InstallationStatusBadge :label="displayEstado(row)" />
                     <span v-if="rowFecha(row)" class="tecnico-dash__list-date">{{ rowFecha(row) }}</span>
                   </div>
-                </RouterLink>
+                </button>
               </li>
             </ul>
           </div>
@@ -347,11 +352,11 @@ onMounted(load)
 }
 
 .tecnico-dash__panel--inst .tecnico-dash__panel-bar {
-  background: linear-gradient(90deg, #f97316, #fb923c);
+  background: linear-gradient(90deg, #4f46e5, #2563eb, #0ea5e9);
 }
 
 .tecnico-dash__panel--tkt .tecnico-dash__panel-bar {
-  background: linear-gradient(90deg, #7c3aed, #a78bfa);
+  background: linear-gradient(90deg, #6366f1, #7c3aed, #8b5cf6);
 }
 
 .tecnico-dash__panel-inner {
@@ -458,9 +463,9 @@ onMounted(load)
 }
 
 .tecnico-dash__btn--altas {
-  background: #fff7ed;
-  color: #c2410c;
-  border: 1px solid #fed7aa;
+  background: #eef2ff;
+  color: #4338ca;
+  border: 1px solid #c7d2fe;
 }
 
 .tecnico-dash__btn--ghost {
@@ -519,11 +524,14 @@ onMounted(load)
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  width: 100%;
   padding: 0.45rem 0.5rem;
   border-radius: 0.5rem;
   background: #fafafa;
   border: 1px solid transparent;
   transition: background 0.12s ease, border-color 0.12s ease;
+  text-align: left;
+  cursor: pointer;
 }
 
 .tecnico-dash__list-item:hover {

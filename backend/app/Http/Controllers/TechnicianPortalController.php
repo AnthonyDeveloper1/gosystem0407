@@ -32,6 +32,23 @@ class TechnicianPortalController extends Controller
         ]);
     }
 
+    public function listInstalaciones(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:120'],
+            'q'      => ['nullable', 'string', 'max:120'],
+        ]);
+
+        $items = $this->service->listForTechnician($request->user(), $validated);
+
+        return response()->json([
+            'data' => $items,
+            'meta' => [
+                'total' => count($items),
+            ],
+        ]);
+    }
+
     public function profile(Request $request): JsonResponse
     {
         $user = $request->user()->fresh();

@@ -84,7 +84,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content tecnico-module" data-module="app">
+  <div class="page-content tecnico-module tecnico-module--wide" data-module="app">
     <ModuleHeader
       eyebrow="Portal técnico"
       title="Tickets de soporte"

@@ -10,6 +10,7 @@ import {
   buildMotivoFromDisponibilidad,
 } from '@/utils/tecnicoAltaCard'
 import { useGoToast } from '@/composables/useGoToast'
+import { navigateToInstalacionFase } from '@/composables/useTecnicoNavigation'
 
 const goToast = useGoToast()
 const router = useRouter()
@@ -146,7 +147,8 @@ function onCardAction(row) {
     return
   }
   if (row.puede_instalar) {
-    router.push(`/tecnico/instalaciones/${row.client_id}/evidencias`)
+    const clientId = row.client_id ?? row.id
+    navigateToInstalacionFase(clientId, router)
   }
 }
 
@@ -164,7 +166,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content tecnico-module" data-module="app">
+  <div class="page-content tecnico-module tecnico-module--wide" data-module="app">
     <ModuleHeader
       eyebrow="Portal técnico"
       title="Solicitar Altas"

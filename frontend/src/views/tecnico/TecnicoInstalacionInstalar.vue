@@ -9,6 +9,7 @@ import installationsApi from '@/services/installations'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import clientEvidenceApi, { validateImageFile } from '@/services/clientEvidence'
 import { useGoToast, extractApiMessage } from '@/composables/useGoToast'
+import { instalacionesListPath } from '@/composables/useTecnicoNavigation'
 
 const route = useRoute()
 const router = useRouter()
@@ -88,7 +89,12 @@ async function load() {
     const fasePayload = faseBody?.data ?? faseBody
     const fase = fasePayload?.fase
 
-    if (fase === 'evidencias' || fase === 'onu') {
+    if (fase === 'evidencias') {
+      await router.replace(fasePayload?.path ?? `/tecnico/instalaciones/${clientId.value}/evidencias`)
+      return
+    }
+
+    if (fase === 'onu') {
       await router.replace(fasePayload?.path ?? `/tecnico/instalaciones/${clientId.value}/atender`)
       return
     }
@@ -214,11 +220,11 @@ async function closeSuccessFlow() {
   successModalOpen.value = false
 
   try {
-    await router.push({ name: 'TecnicoInstalaciones' })
+    await router.push(instalacionesListPath('finalizadas'))
   } catch (e) {
     const isRedundant = String(e?.message ?? e ?? '').includes('redundant navigation')
     if (!isRedundant) {
-      window.location.assign('/tecnico/instalaciones')
+      window.location.assign('/tecnico/instalaciones?tab=finalizadas')
     }
   } finally {
     closingFlow.value = false

@@ -105,6 +105,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('tickets/{ticket}/en-camino', [TechnicianPortalController::class, 'ticketEnCamino']);
         Route::post('tickets/{ticket}/en-sitio', [TechnicianPortalController::class, 'ticketEnSitio']);
         Route::post('tickets/{ticket}/finalizar', [TechnicianPortalController::class, 'ticketFinalizar']);
+        Route::get('instalaciones', [TechnicianPortalController::class, 'listInstalaciones']);
         Route::get('instalaciones/{client}/fase', [TechnicianPortalController::class, 'faseMovil']);
         Route::get('instalaciones/{client}/evidencias', [TechnicianPortalController::class, 'evidenciasStatus']);
         Route::post('instalaciones/{client}/evidencias', [TechnicianPortalController::class, 'completarEvidencias']);

@@ -1,11 +1,19 @@
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import Sidebar from './Sidebar.vue'
 import Topbar from './Topbar.vue'
 import { useBrandingStore } from '@/store/branding'
+import { useAuthStore } from '@/store/auth'
 
+const route = useRoute()
+const auth = useAuthStore()
 const sidebarOpen = ref(false)
 const brandingStore = useBrandingStore()
+
+const isTecnicoShell = computed(() =>
+  auth.isTecnico && (route.path === '/tecnico' || route.path.startsWith('/tecnico/')),
+)
 
 onMounted(() => {
   brandingStore.loadBranding()
@@ -13,7 +21,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="isp-shell">
+  <div class="isp-shell" :class="{ 'isp-shell--tecnico': isTecnicoShell }">
     <Transition name="fade">
       <div
         v-if="sidebarOpen"
