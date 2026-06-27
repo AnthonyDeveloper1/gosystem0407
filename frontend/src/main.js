@@ -20,6 +20,8 @@ import './assets/modules/tech.css'
 import './assets/modules/tech-scroll.css'
 import './assets/modules/settings.css'
 import './assets/modules/smartolt.css'
+import './assets/modules/tecnico-portal.css'
+import './assets/modules/tecnico-instalacion-fase.css'
 import './assets/pages/auth.css'
 import './assets/components/toast.css'
 

@@ -1,13 +1,14 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
+import TecnicoInstalacionFaseNav from '@/components/tecnico/TecnicoInstalacionFaseNav.vue'
 import InstallationSuccessModal from '@/components/tecnico/InstallationSuccessModal.vue'
 import InitialEvidenceCard from '@/components/clientes/InitialEvidenceCard.vue'
 import installationsApi from '@/services/installations'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import clientEvidenceApi, { validateImageFile } from '@/services/clientEvidence'
-import { useGoToast } from '@/composables/useGoToast'
+import { useGoToast, extractApiMessage } from '@/composables/useGoToast'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,43 +26,90 @@ const installSuccess = ref(false)
 const installMessage = ref('')
 const installSummary = ref([])
 const successModalOpen = ref(false)
-const showRouterPhotoStep = ref(false)
+const routerPhotoStepVisible = ref(false)
 const routerPhotoFile = ref(null)
+const savedRouterUrl = ref('')
 const routerPhotoUploading = ref(false)
 const routerPhotoDone = ref(false)
 
 const rxSignal = computed(() => preinst.value?.rx_signal ?? null)
 const canFinalize = computed(() => Boolean(preinst.value?.can_finalize) && !finalizing.value)
 const isCompleted = computed(() => client.value?.installation?.estado === 'completado')
+const needsRouterPhoto = computed(() =>
+  routerPhotoStepVisible.value
+  && !routerPhotoDone.value
+  && (installSuccess.value || isCompleted.value),
+)
+const showCompletedSummary = computed(() =>
+  routerPhotoDone.value && (installSuccess.value || isCompleted.value),
+)
+const clientLabel = computed(() => client.value?.codigo || client.value?.documento || '')
 
-function formatMoney(v) {
-  if (v == null) return '—'
-  return `S/ ${Number(v).toFixed(2)}`
+const rxTone = computed(() => {
+  if (!rxSignal.value) return 'warn'
+  if (rxSignal.value.ok) return 'ok'
+  if (rxSignal.value.has_both_readings) return 'bad'
+  return 'warn'
+})
+
+const rxHint = computed(() => {
+  const rx = rxSignal.value
+  if (!rx) return 'Pulse Actualizar para leer potencia.'
+  if (rx.ok) return 'Dentro de rango permitido.'
+  if (rx.has_both_readings) return 'Fuera de rango. Revise fibra y actualice.'
+  if (rx.has_reading) return 'Lectura parcial. Espere y actualice.'
+  return 'Sin lectura aún. Espere y actualice.'
+})
+
+async function loadRouterEvidence() {
+  try {
+    const { data } = await clientEvidenceApi.list(clientId.value)
+    const items = Array.isArray(data?.data) ? data.data : []
+    const router = items.find((item) => item.type === 'INSTALACION_ROUTER')
+    if (router) {
+      savedRouterUrl.value = router.thumbnail_url || router.file_url || ''
+      routerPhotoDone.value = true
+    }
+  } catch {
+    savedRouterUrl.value = ''
+  }
 }
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [{ data: clientRes }, { data: faseRes }] = await Promise.all([
+    const [{ data: clientRes }, { data: faseBody }] = await Promise.all([
       installationsApi.show(clientId.value),
       tecnicoInstalacion.fase(clientId.value),
     ])
-    client.value = clientRes.data
+    client.value = clientRes.data ?? clientRes
 
-    if (faseRes.data?.fase === 'evidencias') {
-      router.replace(`/tecnico/instalaciones/${clientId.value}/evidencias`)
+    const fasePayload = faseBody?.data ?? faseBody
+    const fase = fasePayload?.fase
+
+    if (fase === 'evidencias' || fase === 'onu') {
+      await router.replace(fasePayload?.path ?? `/tecnico/instalaciones/${clientId.value}/atender`)
       return
     }
-    if (faseRes.data?.fase === 'onu') {
-      router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
-      return
+
+    if (fasePayload?.preinstalacion) {
+      preinst.value = fasePayload.preinstalacion
+    } else {
+      preinst.value = null
     }
-    if (faseRes.data?.preinstalacion) {
-      preinst.value = faseRes.data.preinstalacion
-    }
+
+    await loadRouterEvidence()
 
     if (isCompleted.value) {
+      if (!routerPhotoDone.value) {
+        routerPhotoStepVisible.value = true
+      }
+      return
+    }
+
+    if (!preinst.value) {
+      await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
       return
     }
 
@@ -83,6 +131,10 @@ async function refreshPotencia(showSpinner = true) {
     }
   } catch (e) {
     const msg = e.response?.data?.message ?? 'No se pudo actualizar la lectura de potencia.'
+    if (String(msg).toLowerCase().includes('ya no está autorizada')) {
+      await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
+      return
+    }
     if (!preinst.value) {
       error.value = msg
     } else if (showSpinner) {
@@ -107,8 +159,8 @@ async function finalizar() {
     installMessage.value = res.message ?? 'Instalación realizada correctamente.'
     installSummary.value = Array.isArray(res.summary) ? res.summary : []
     client.value = res.data ?? client.value
+    routerPhotoStepVisible.value = false
     successModalOpen.value = true
-    showRouterPhotoStep.value = true
   } catch (e) {
     const steps = e.response?.data?.summary
     if (Array.isArray(steps) && steps.length) {
@@ -121,10 +173,11 @@ async function finalizar() {
 }
 
 async function uploadRouterPhoto() {
-  if (!routerPhotoFile.value || routerPhotoDone.value) return
+  if (!routerPhotoFile.value || routerPhotoUploading.value) return
   const err = validateImageFile(routerPhotoFile.value)
   if (err) {
     goToast.error(err)
+    routerPhotoFile.value = null
     return
   }
   routerPhotoUploading.value = true
@@ -133,7 +186,10 @@ async function uploadRouterPhoto() {
     formData.append('image', routerPhotoFile.value)
     formData.append('type', 'INSTALACION_ROUTER')
     formData.append('origin', 'INSTALACION')
-    await clientEvidenceApi.upload(clientId.value, formData)
+    const { data: res } = await clientEvidenceApi.upload(clientId.value, formData)
+    const uploaded = res?.data ?? res
+    savedRouterUrl.value = uploaded?.thumbnail_url || uploaded?.file_url || savedRouterUrl.value
+    routerPhotoFile.value = null
     routerPhotoDone.value = true
     goToast.success('Foto del router guardada.')
   } catch (e) {
@@ -143,36 +199,56 @@ async function uploadRouterPhoto() {
   }
 }
 
-function closeSuccessFlow() {
+function dismissSuccessModal() {
   successModalOpen.value = false
-  router.push('/tecnico/instalaciones')
+  routerPhotoStepVisible.value = true
 }
+
+const closingFlow = ref(false)
+
+async function closeSuccessFlow() {
+  if (closingFlow.value) return
+  closingFlow.value = true
+  installSuccess.value = false
+  routerPhotoStepVisible.value = false
+  successModalOpen.value = false
+
+  try {
+    await router.push({ name: 'TecnicoInstalaciones' })
+  } catch (e) {
+    const isRedundant = String(e?.message ?? e ?? '').includes('redundant navigation')
+    if (!isRedundant) {
+      window.location.assign('/tecnico/instalaciones')
+    }
+  } finally {
+    closingFlow.value = false
+  }
+}
+
+watch(routerPhotoFile, async (file) => {
+  if (!file || routerPhotoUploading.value) return
+  await uploadRouterPhoto()
+})
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="page-content max-w-lg mx-auto pb-24" data-module="app">
-    <nav class="text-[11px] text-gray-400 mb-2">
-      <button type="button" class="hover:text-primary" @click="router.push('/tecnico/inicio')">Portal técnico</button>
-      <span class="mx-1">/</span>
-      <button type="button" class="hover:text-primary" @click="router.push('/tecnico/instalaciones')">Mis instalaciones</button>
-      <span class="mx-1">/</span>
-      <span class="text-gray-600">Instalar</span>
-    </nav>
-
+  <div class="page-content tecnico-instalacion-fase" data-module="app">
     <ModuleHeader
       v-if="client"
       eyebrow="Portal técnico · Fase 3"
-      :title="`Instalar — ${client.codigo || client.documento}`"
-      subtitle="Verifique potencia óptica. Solo al confirmar se crea MikroTik y se activa el cliente."
+      :title="`Instalar — ${clientLabel}`"
+      subtitle="Revise potencia y active el servicio."
     >
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="router.push('/tecnico/instalaciones')">Volver</button>
       </template>
     </ModuleHeader>
 
-    <div v-if="error" class="alert-error mb-3 space-y-2">
+    <TecnicoInstalacionFaseNav v-if="client" :client-id="clientId" :current="3" />
+
+    <div v-if="error" class="inst-fase-alert inst-fase-alert--error mb-2 space-y-2">
       <p>{{ error }}</p>
       <ul v-if="installSummary.length" class="bg-white/70 rounded-lg border border-red-100 divide-y divide-red-50">
         <li
@@ -191,117 +267,141 @@ onMounted(load)
       </ul>
     </div>
 
-    <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando…</div>
+    <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando…</div>
+
+    <p v-else-if="client && !preinst" class="inst-fase-alert inst-fase-alert--warn">
+      Preinstale la ONU en la fase 2 para ver potencia y terminar.
+    </p>
 
     <template v-else-if="client && preinst">
-      <section class="card-compact mb-4">
-        <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Cliente</p>
-        <h2 class="text-lg font-semibold text-gray-900">{{ client.nombre_razon_social }}</h2>
-        <p class="text-sm text-gray-600 mt-1">DNI {{ client.documento }}</p>
-        <div class="flex flex-wrap gap-2 mt-3">
-          <span class="chip">{{ client.plan?.nombre ?? 'Sin plan' }}</span>
-          <span class="chip">{{ formatMoney(client.precio_referencia) }}</span>
-        </div>
-      </section>
+      <section class="inst-fase-panel">
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <div class="inst-fase-block__head">
+            <span class="inst-fase-block__icon inst-fase-block__icon--violet" aria-hidden="true">📡</span>
+            <div class="min-w-0 flex-1">
+              <h2 class="inst-fase-block__title">ONU en SmartOLT</h2>
+              <p class="inst-fase-block__desc">Datos de la ONU autorizada.</p>
+            </div>
+            <span class="inst-fase-badge inst-fase-badge--ok">Registrada</span>
+          </div>
 
-      <section class="card-compact mb-4 border border-indigo-100 bg-indigo-50/30 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <p class="text-sm font-semibold text-gray-900">SmartOLT — ONU autorizada</p>
-          <span class="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full bg-green-100 text-green-800">Registrada</span>
-        </div>
+          <div class="inst-fase-sn">
+            <span class="inst-fase-sn__label">Serial</span>
+            <p class="inst-fase-sn__value">{{ preinst.onu?.sn ?? '—' }}</p>
+          </div>
 
-        <div class="bg-white rounded-xl border border-gray-100 p-3 grid grid-cols-2 gap-2 text-xs">
-          <div>
-            <span class="text-gray-500 block">Serial</span>
-            <p class="font-mono font-bold text-sm break-all">{{ preinst.onu?.sn ?? '—' }}</p>
-          </div>
-          <div>
-            <span class="text-gray-500 block">Modelo</span>
-            <p class="font-medium">{{ preinst.onu?.onu_type ?? '—' }}</p>
-          </div>
-          <div>
-            <span class="text-gray-500 block">OLT</span>
-            <p>{{ preinst.onu?.olt ?? preinst.onu?.olt_id ?? '—' }}</p>
-          </div>
-          <div>
-            <span class="text-gray-500 block">Puerto PON</span>
-            <p>{{ preinst.onu?.board ?? '—' }} / {{ preinst.onu?.port ?? '—' }}</p>
+          <div class="inst-fase-grid">
+            <div><span>Modelo</span><p>{{ preinst.onu?.onu_type ?? '—' }}</p></div>
+            <div><span>OLT</span><p>{{ preinst.onu?.olt ?? preinst.onu?.olt_id ?? '—' }}</p></div>
+            <div class="col-span-2"><span>Puerto PON</span><p>{{ preinst.onu?.board ?? '—' }} / {{ preinst.onu?.port ?? '—' }}</p></div>
           </div>
         </div>
       </section>
 
-      <section class="card-compact mb-4 space-y-3">
-        <div class="flex items-center justify-between gap-2">
-          <p class="text-sm font-semibold text-gray-900">Potencia óptica (Rx)</p>
+      <section class="inst-fase-panel">
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <div class="inst-fase-block__head">
+            <span class="inst-fase-block__icon inst-fase-block__icon--green" aria-hidden="true">⚡</span>
+            <div class="min-w-0 flex-1">
+              <h2 class="inst-fase-block__title">Potencia óptica (Rx)</h2>
+              <p class="inst-fase-block__desc">Ambas lecturas deben superar el umbral.</p>
+            </div>
+            <button
+              type="button"
+              class="btn-secondary !text-[10px] !py-1 !px-2 shrink-0"
+              :disabled="refreshing"
+              @click="refreshPotencia(true)"
+            >
+              {{ refreshing ? '…' : 'Actualizar' }}
+            </button>
+          </div>
+
+          <div
+            v-if="rxSignal?.display || rxSignal?.onu?.has_reading || rxSignal?.olt?.has_reading"
+            class="inst-fase-rx"
+            :class="`inst-fase-rx--${rxTone}`"
+          >
+            <p v-if="rxSignal.display" class="inst-fase-rx__main">{{ rxSignal.display }}</p>
+            <p class="inst-fase-rx__hint">{{ rxHint }}</p>
+            <div v-if="rxSignal.onu?.has_reading || rxSignal.olt?.has_reading" class="inst-fase-grid mt-2">
+              <div><span>Rx ONU</span><p>{{ rxSignal.onu?.display ?? '—' }}</p></div>
+              <div><span>Rx OLT</span><p>{{ rxSignal.olt?.display ?? '—' }}</p></div>
+            </div>
+            <p v-if="rxSignal.threshold_dbm" class="inst-fase-rx__hint mt-1">
+              Umbral: &gt; {{ rxSignal.threshold_dbm }} dBm
+            </p>
+          </div>
+          <p v-else class="inst-fase-block__desc">Pulse Actualizar para obtener la lectura.</p>
+        </div>
+      </section>
+
+      <div v-if="needsRouterPhoto" class="inst-fase-panel">
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <div class="inst-fase-block__head">
+            <span class="inst-fase-block__icon" aria-hidden="true">📷</span>
+            <div>
+              <h2 class="inst-fase-block__title">Foto del router</h2>
+              <p class="inst-fase-block__desc">Obligatoria — equipo entregado al cliente.</p>
+            </div>
+            <span v-if="routerPhotoDone" class="inst-fase-block__head-meta">✓</span>
+          </div>
+
+          <p v-if="installMessage && !successModalOpen" class="inst-fase-block__desc text-green-700 mb-2">{{ installMessage }}</p>
+
+          <InitialEvidenceCard
+            title="Router"
+            v-model="routerPhotoFile"
+            input-id="router-photo-final"
+            :existing-image-url="savedRouterUrl"
+            existing-image-label="Foto guardada"
+            :disabled="routerPhotoUploading"
+            compact
+            upload-only
+            preview-modal
+            hide-title
+          />
+
+          <p v-if="routerPhotoUploading" class="inst-fase-block__desc text-indigo-700 mt-2">
+            Guardando foto del router…
+          </p>
+        </div>
+      </div>
+
+      <div v-else-if="showCompletedSummary" class="inst-fase-panel">
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <div class="inst-fase-block__head">
+            <span class="inst-fase-block__head-meta text-lg">✓</span>
+            <div>
+              <h2 class="inst-fase-block__title text-green-800">Instalación completada</h2>
+              <p class="inst-fase-block__desc">Foto del router guardada. El cliente ya tiene servicio activo.</p>
+            </div>
+          </div>
+
+          <InitialEvidenceCard
+            v-if="savedRouterUrl"
+            title="Router"
+            :model-value="null"
+            input-id="router-photo-done"
+            :existing-image-url="savedRouterUrl"
+            existing-image-label="Foto guardada"
+            compact
+            upload-only
+            preview-modal
+            hide-title
+            disabled
+          />
+
           <button
             type="button"
-            class="btn-secondary !text-xs !py-1"
-            :disabled="refreshing"
-            @click="refreshPotencia(true)"
+            class="inst-fase-cta !mt-2"
+            :disabled="closingFlow"
+            @click="closeSuccessFlow"
           >
-            {{ refreshing ? 'Actualizando…' : 'Actualizar lectura' }}
-          </button>
-        </div>
-
-        <div
-          v-if="rxSignal?.display || rxSignal?.onu?.has_reading || rxSignal?.olt?.has_reading"
-          class="rounded-xl border px-4 py-3 text-sm"
-          :class="rxSignal.ok ? 'border-green-200 bg-green-50 text-green-900' : rxSignal.has_both_readings ? 'border-red-200 bg-red-50 text-red-900' : 'border-amber-200 bg-amber-50 text-amber-900'"
-        >
-          <p v-if="rxSignal.display" class="font-semibold">{{ rxSignal.display }}</p>
-          <p v-if="rxSignal.ok" class="text-xs mt-1">Potencia dentro del rango permitido.</p>
-          <p v-else-if="rxSignal.has_both_readings" class="text-xs mt-1">
-            Potencia fuera de rango. Revise empalmes y fibra en campo, luego pulse <strong>Actualizar lectura</strong>.
-          </p>
-          <p v-else-if="rxSignal.has_reading" class="text-xs mt-1">
-            Lectura parcial. Espere a que SmartOLT reporte ambas señales (ONU y OLT) y actualice.
-          </p>
-          <p v-else class="text-xs mt-1">
-            Sin lectura aún. Espere unos segundos tras autorizar y actualice.
-          </p>
-          <div v-if="rxSignal.onu?.has_reading || rxSignal.olt?.has_reading" class="grid grid-cols-2 gap-2 text-[11px] mt-2 opacity-90">
-            <div>
-              <span class="text-gray-500">Rx ONU</span>
-              <p class="font-medium">{{ rxSignal.onu?.display ?? '—' }}</p>
-            </div>
-            <div>
-              <span class="text-gray-500">Rx OLT</span>
-              <p class="font-medium">{{ rxSignal.olt?.display ?? '—' }}</p>
-            </div>
-          </div>
-          <p class="text-[11px] mt-2 opacity-80">
-            Umbral: ambas lecturas mejores que {{ rxSignal.threshold_dbm }} dBm.
-          </p>
-        </div>
-        <p v-else class="text-xs text-gray-500">
-          Pulse <strong>Actualizar lectura</strong> para obtener la potencia desde SmartOLT.
-        </p>
-      </section>
-
-      <div v-if="installSuccess && showRouterPhotoStep" class="card-compact mb-4 border border-blue-100 bg-blue-50/50 space-y-3">
-        <div>
-          <p class="text-sm font-semibold text-gray-900">Foto del router (opcional)</p>
-        </div>
-        <InitialEvidenceCard
-          v-if="!routerPhotoDone"
-          title="Router / ONT entregado"
-          v-model="routerPhotoFile"
-          input-id="router-photo-final"
-          compact
-        />
-        <p v-else class="text-xs text-green-700">✓ Foto del router registrada</p>
-        <div class="flex gap-2">
-          <button
-            v-if="!routerPhotoDone"
-            type="button"
-            class="btn-secondary !text-xs flex-1"
-            :disabled="!routerPhotoFile || routerPhotoUploading"
-            @click="uploadRouterPhoto"
-          >
-            {{ routerPhotoUploading ? 'Guardando…' : 'Guardar foto' }}
-          </button>
-          <button type="button" class="btn-primary !text-xs flex-1" @click="closeSuccessFlow">
-            Volver al listado
+            {{ closingFlow ? 'Saliendo…' : 'Cerrar instalación' }}
           </button>
         </div>
       </div>
@@ -309,41 +409,22 @@ onMounted(load)
       <template v-else-if="!isCompleted && !installSuccess">
         <button
           type="button"
-          class="btn-primary w-full !py-3 !text-sm font-semibold mb-2"
+          class="inst-fase-cta"
           :disabled="!canFinalize"
           @click="finalizar"
         >
-          {{ finalizing ? 'Terminando instalación…' : 'Proceder a terminar instalación' }}
-        </button>
-        <button
-          type="button"
-          class="btn-secondary w-full !text-xs"
-          @click="router.push(`/tecnico/instalaciones/${clientId}/atender`)"
-        >
-          Volver a escanear ONU
+          {{ finalizing ? 'Terminando…' : 'Terminar instalación' }}
         </button>
       </template>
-
-      <div v-else-if="isCompleted" class="card-compact text-sm text-green-800 bg-green-50 border border-green-100">
-        Instalación completada. El cliente ya tiene servicio activo.
-        <button type="button" class="btn-secondary !text-xs w-full mt-3" @click="router.push('/tecnico/instalaciones')">
-          Volver al listado
-        </button>
-      </div>
     </template>
 
     <InstallationSuccessModal
       :open="successModalOpen"
       :message="installMessage"
       :summary="installSummary"
-      @close="successModalOpen = false"
-      @continue="successModalOpen = false"
+      @close="dismissSuccessModal"
+      @continue="dismissSuccessModal"
     />
   </div>
 </template>
 
-<style scoped>
-.chip {
-  @apply inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-medium bg-gray-100 text-gray-700 border border-gray-200;
-}
-</style>

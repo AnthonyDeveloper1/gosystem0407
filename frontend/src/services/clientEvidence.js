@@ -24,7 +24,10 @@ export function validateImageFile(file) {
     return 'Solo se permiten archivos de imagen.'
   }
   const ext = file.name.split('.').pop()?.toLowerCase()
-  if (ext && !['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext)) {
+  if (ext && ['heic', 'heif'].includes(ext)) {
+    return 'Formato HEIC no soportado. Use JPG o PNG, o active "Más compatible" en la cámara del teléfono.'
+  }
+  if (ext && !['jpg', 'jpeg', 'png', 'webp'].includes(ext)) {
     return 'Formato no permitido. Use JPG, PNG o WebP.'
   }
   return null
@@ -39,7 +42,7 @@ export function formatFileSize(bytes) {
 
 export default {
   capabilities() {
-    return api.get('/evidence/capabilities')
+    return api.get('/tecnico/evidence/capabilities')
   },
 
   list(clientId) {
@@ -50,9 +53,13 @@ export default {
     return api.get('/client-evidence', { params })
   },
 
+  listGlobal(params = {}) {
+    return api.get('/client-evidence', { params })
+  },
+
   upload(clientId, formData) {
     return api.post(`/clients/${clientId}/evidence`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
     })
   },
 

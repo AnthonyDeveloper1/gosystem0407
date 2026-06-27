@@ -2,9 +2,9 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
+import TecnicoAltaCard from '@/components/tecnico/TecnicoAltaCard.vue'
 import tecnicoApi from '@/services/tecnico'
-import { ticketEstadoBadge, ticketPrioridadBadge } from '@/utils/ticketDisplay'
-import { formatDateLima } from '@/utils/dateFormat'
+import { ticketRowToAltaCard, ticketCardVariant } from '@/utils/tecnicoAltaCard'
 
 const router = useRouter()
 const activeTab = ref('activos')
@@ -31,6 +31,14 @@ const kpiCards = computed(() => [
   { key: 'resueltos_mes', label: 'Resueltos mes', tone: 'text-green-600 border-t-green-500' },
   { key: 'promedio_horas', label: 'Prom. horas', tone: 'text-indigo-600 border-t-indigo-500', suffix: 'h' },
 ])
+
+const ticketCards = computed(() =>
+  rows.value.map((row) => ({
+    ...ticketRowToAltaCard(row),
+    _variant: ticketCardVariant(activeTab.value),
+    _actionLabel: activeTab.value === 'disponibles' ? 'Tomar ticket' : 'Ver ticket',
+  })),
+)
 
 async function load() {
   loading.value = true
@@ -63,7 +71,7 @@ function kpiValue(key) {
 }
 
 function openTicket(row) {
-  router.push(`/tecnico/tickets/${row.id}`)
+  router.push(`/tecnico/tickets/${row.client_id ?? row.id}`)
 }
 
 watch(activeTab, load)
@@ -114,56 +122,55 @@ onMounted(load)
       </button>
     </div>
 
-    <div class="filters-bar mb-4">
-      <input v-model="search" type="search" class="input flex-1" placeholder="Buscar cliente, DNI, N° ticket..." />
+    <div class="tecnico-portal-search">
+      <input
+        v-model="search"
+        type="search"
+        class="input"
+        placeholder="Buscar cliente, DNI, N° ticket..."
+      />
     </div>
 
     <p v-if="error" class="alert-error mb-4">{{ error }}</p>
 
-    <div class="card-table">
+    <div class="section-card tecnico-altas-panel">
+      <div class="tecnico-altas-panel__head">
+        <div>
+          <h2 class="text-sm font-bold text-slate-800">Bandeja de tickets</h2>
+          <p class="text-[11px] text-slate-500 mt-0.5">{{ rows.length }} ticket(s) en esta vista</p>
+        </div>
+      </div>
+
       <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando tickets...</div>
 
       <div v-else-if="!rows.length" class="text-center py-12 text-gray-500 text-sm">
         No hay tickets en esta bandeja.
       </div>
 
-      <div v-else class="divide-y divide-gray-100">
-        <button
-          v-for="row in rows"
-          :key="row.id"
-          type="button"
-          class="w-full text-left px-4 py-3 hover:bg-gray-50 transition-colors"
-          @click="openTicket(row)"
-        >
-          <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2 mb-1">
-                <span class="font-mono text-xs font-bold text-gray-700">{{ row.numero }}</span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full font-semibold" :class="ticketPrioridadBadge(row.prioridad).class">
-                  {{ row.prioridad_label }}
-                </span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full font-semibold" :class="ticketEstadoBadge(row.estado).class">
-                  {{ row.estado_label }}
-                </span>
-                <span v-if="row.campo_fase_label" class="text-[10px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold">
-                  {{ row.campo_fase_label }}
-                </span>
-              </div>
-              <p class="text-sm font-semibold text-gray-900 truncate">{{ row.cliente }}</p>
-              <p class="text-xs text-gray-500 mt-0.5">{{ row.tipo_label }} · {{ row.asunto }}</p>
-              <p class="text-[11px] text-gray-400 mt-1">
-                {{ row.documento ?? '—' }}
-                <span v-if="row.telefono"> · {{ row.telefono }}</span>
-                <span v-if="row.fecha_atencion"> · {{ row.fecha_atencion_label ?? formatDateLima(row.fecha_atencion) }}</span>
-              </p>
-            </div>
-            <div class="shrink-0 text-right">
-              <span v-if="activeTab === 'disponibles'" class="text-xs font-medium text-orange-600">Tomar →</span>
-              <span v-else class="text-xs font-medium text-primary">Ver →</span>
-            </div>
-          </div>
-        </button>
+      <div v-else class="tecnico-alta-cards">
+        <TecnicoAltaCard
+          v-for="card in ticketCards"
+          :key="card.installation_id"
+          :row="card"
+          :variant="card._variant"
+          :action-label="card._actionLabel"
+          :action-secondary="activeTab !== 'disponibles'"
+          is-ticket
+          @action="openTicket"
+        />
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.tecnico-altas-panel {
+  padding: 0.625rem;
+}
+
+.tecnico-altas-panel__head {
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--go-border, #e5e7eb);
+}
+</style>

@@ -28,6 +28,6 @@ export default {
   },
 
   finalizar(clientId) {
-    return api.post(`/tecnico/instalaciones/${clientId}/finalizar`, {}, { timeout: 120000 })
+    return api.post(`/tecnico/instalaciones/${clientId}/finalizar`, {}, { timeout: 180000 })
   },
 }

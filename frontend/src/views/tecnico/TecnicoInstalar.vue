@@ -2,9 +2,10 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
+import TecnicoInstalacionFaseNav from '@/components/tecnico/TecnicoInstalacionFaseNav.vue'
 import installationsApi from '@/services/installations'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
-import { OnuBarcodeScanner, isLikelyOnuSerial, supportsNativeBarcodeDetector } from '@/lib/onuBarcodeScanner'
+import { OnuBarcodeScanner, isLikelyOnuSerial } from '@/lib/onuBarcodeScanner'
 
 const route = useRoute()
 const router = useRouter()
@@ -14,19 +15,18 @@ const loading = ref(true)
 const previewError = ref('')
 const client = ref(null)
 const isCompleted = computed(() => client.value?.installation?.estado === 'completado')
+const clientLabel = computed(() => client.value?.codigo || client.value?.documento || '')
 
 const manualSn = ref('')
 const preview = ref(null)
 const previewLoading = ref(false)
 const preinstalling = ref(false)
 
-const scannerVisible = ref(false)
 const scannerActive = ref(false)
 const scannerStarting = ref(false)
+const capturing = ref(false)
 const scannerError = ref('')
 const scannerEngine = ref('')
-const cameraSecure = ref(true)
-const nativeScannerAvailable = ref(false)
 
 const scannerRegionId = 'tecnico-onu-scanner'
 const scannerSectionRef = ref(null)
@@ -45,11 +45,6 @@ function formatPreviewHint(previewData) {
   return previewData.message ?? 'Confirme el serial con la etiqueta de la ONU.'
 }
 
-function formatMoney(v) {
-  if (v == null) return '—'
-  return `S/ ${Number(v).toFixed(2)}`
-}
-
 function normalizeScan(text) {
   return String(text ?? '').trim().toUpperCase().replace(/[\s\-:]/g, '')
 }
@@ -58,19 +53,11 @@ async function loadClient() {
   loading.value = true
   previewError.value = ''
   try {
-    const [{ data: res }, { data: faseRes }] = await Promise.all([
-      installationsApi.show(clientId.value),
-      tecnicoInstalacion.fase(clientId.value),
-    ])
-    client.value = res.data
+    const { data: clientRes } = await installationsApi.show(clientId.value)
+    client.value = clientRes.data ?? clientRes
 
-    const fase = faseRes.data?.fase
-    if (fase === 'evidencias') {
-      router.replace(`/tecnico/instalaciones/${clientId.value}/evidencias`)
+    if (await redirectToPhaseIfReady()) {
       return
-    }
-    if (fase === 'preinstalada' || fase === 'completada') {
-      router.replace(`/tecnico/instalaciones/${clientId.value}/instalar`)
     }
   } catch (e) {
     previewError.value = e.response?.data?.message ?? 'No se pudo cargar la instalación.'
@@ -99,6 +86,11 @@ async function lookupSn(sn) {
     preview.value = res.data
     if (!res.data?.found) {
       previewError.value = res.data?.message ?? 'ONU no encontrada.'
+      return
+    }
+
+    if (await redirectToPhaseIfReady()) {
+      return
     }
   } catch (e) {
     previewError.value = e.response?.data?.message ?? 'No se pudo buscar la ONU.'
@@ -112,41 +104,58 @@ async function onScanSuccess(decodedText) {
   scanHandled = true
   const sn = normalizeScan(decodedText)
   manualSn.value = sn
-  stopScanner()
+  await stopScanner()
   lookupSn(sn).finally(() => {
     scanHandled = false
   })
 }
 
+async function captureAndScan() {
+  if (!barcodeScanner || capturing.value || previewLoading.value) return
+
+  capturing.value = true
+  previewError.value = ''
+  try {
+    const serial = await barcodeScanner.captureAndDecode()
+    if (serial) {
+      await onScanSuccess(serial)
+      return
+    }
+    previewError.value = 'No se leyó el código. Enfoque el código de barras del SN y pulse Escanear otra vez.'
+  } catch {
+    previewError.value = 'No se pudo capturar la imagen. Intente de nuevo.'
+  } finally {
+    capturing.value = false
+  }
+}
+
 async function scrollScannerIntoView() {
   await nextTick()
   scannerSectionRef.value?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' })
-  await new Promise((resolve) => setTimeout(resolve, 120))
+  await new Promise((resolve) => setTimeout(resolve, 80))
 }
 
 async function startScanner() {
   scannerError.value = ''
-  if (scannerActive.value || scannerStarting.value) return
+  if (scannerActive.value || scannerStarting.value || preview.value?.found) return
   if (!window.isSecureContext) {
-    scannerError.value = 'La cámara requiere HTTPS o localhost. Use el SN manual si el navegador bloquea la cámara en HTTP.'
+    scannerError.value = 'La cámara requiere HTTPS o localhost. Use el ingreso manual del SN.'
     return
   }
 
   scannerStarting.value = true
-  scannerVisible.value = true
   try {
     await scrollScannerIntoView()
     await new Promise((resolve) => requestAnimationFrame(resolve))
     barcodeScanner = new OnuBarcodeScanner(scannerRegionId, onScanSuccess)
     const mode = await barcodeScanner.start()
-    scannerEngine.value = mode === 'native' ? 'Lectura rápida Code128' : 'Modo Code128 (compatibilidad)'
+    scannerEngine.value = mode === 'native' ? 'Lectura automática activa' : 'Escaneo activo'
     scannerActive.value = true
-  } catch (e) {
-    scannerVisible.value = false
+  } catch {
     scannerActive.value = false
     scannerEngine.value = ''
     barcodeScanner = null
-    scannerError.value = 'No se pudo abrir la cámara. Use búsqueda manual del SN.'
+    scannerError.value = 'No se pudo abrir la cámara. Use el ingreso manual del SN.'
   } finally {
     scannerStarting.value = false
   }
@@ -154,7 +163,6 @@ async function startScanner() {
 
 async function stopScanner() {
   scannerActive.value = false
-  scannerVisible.value = false
   scannerEngine.value = ''
   if (barcodeScanner) {
     await barcodeScanner.stop()
@@ -162,13 +170,18 @@ async function stopScanner() {
   }
 }
 
-async function redirectIfPreinstalada() {
+async function redirectToPhaseIfReady() {
   try {
-    const { data: faseRes } = await tecnicoInstalacion.fase(clientId.value)
-    const fase = faseRes.data?.fase
-    if (fase === 'preinstalada' || fase === 'completada') {
+    const { data: body } = await tecnicoInstalacion.fase(clientId.value)
+    const payload = body?.data ?? body
+    if (!payload) return false
+
+    const fase = payload.fase
+    const ready = Boolean(payload.preinstalacion?.ready)
+    if (fase === 'preinstalada' || fase === 'completada' || ready) {
       await stopScanner()
-      router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
+      const path = payload.path ?? `/tecnico/instalaciones/${clientId.value}/instalar`
+      await router.push(path)
       return true
     }
   } catch {
@@ -184,185 +197,268 @@ async function preinstalar() {
   previewError.value = ''
   try {
     const sn = preview.value.scanned_sn || preview.value.normalized_sn
-    await tecnicoInstalacion.preinstalar(clientId.value, sn)
+    const { data: res } = await tecnicoInstalacion.preinstalar(clientId.value, sn)
     await stopScanner()
-    router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
+
+    if (res?.success === false) {
+      if (await redirectToPhaseIfReady()) return
+      previewError.value = res?.message ?? 'No se pudo preinstalar la ONU en SmartOLT.'
+      return
+    }
+
+    await router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
   } catch (e) {
-    if (await redirectIfPreinstalada()) return
+    if (await redirectToPhaseIfReady()) return
 
     const isTimeout = e.code === 'ECONNABORTED' || String(e.message ?? '').includes('timeout')
     previewError.value = isTimeout
-      ? 'La operación tardó más de lo esperado. Verifique en SmartOLT si la ONU quedó registrada e intente de nuevo.'
+      ? 'La operación tardó más de lo esperado. Si la ONU ya está en SmartOLT, recargue o continúe a fase 3.'
       : (e.response?.data?.message ?? 'No se pudo preinstalar la ONU en SmartOLT.')
   } finally {
     preinstalling.value = false
   }
 }
 
-onMounted(() => {
-  cameraSecure.value = window.isSecureContext
-  nativeScannerAvailable.value = supportsNativeBarcodeDetector()
-  loadClient()
-})
+onMounted(loadClient)
 onBeforeUnmount(stopScanner)
 </script>
 
 <template>
-  <div class="page-content max-w-lg mx-auto pb-24" data-module="app">
-    <nav class="text-[11px] text-gray-400 mb-2">
-      <button type="button" class="hover:text-primary" @click="router.push('/tecnico/inicio')">Portal técnico</button>
-      <span class="mx-1">/</span>
-      <button type="button" class="hover:text-primary" @click="router.push('/tecnico/instalaciones')">Mis instalaciones</button>
-      <span class="mx-1">/</span>
-      <span class="text-gray-600">Escanear ONU</span>
-    </nav>
-
+  <div class="page-content tecnico-instalacion-fase" data-module="app">
     <ModuleHeader
       v-if="client"
       eyebrow="Portal técnico · Fase 2"
-      :title="`Escanear ONU — ${client.codigo || client.documento}`"
-      subtitle="Escanee el serial, confirme y pulse Preinstalar para registrar en SmartOLT."
+      :title="`Escanear ONU — ${clientLabel}`"
+      subtitle="Código de barras del SN debajo de la MAC."
     >
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="router.push('/tecnico/instalaciones')">Volver</button>
       </template>
     </ModuleHeader>
 
-    <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando…</div>
+    <TecnicoInstalacionFaseNav v-if="client" :client-id="clientId" :current="2" />
+
+    <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando…</div>
 
     <template v-else-if="client">
-      <section class="card-compact mb-4">
-        <p class="text-xs text-gray-500 uppercase tracking-wide mb-2">Cliente</p>
-        <h2 class="text-lg font-semibold text-gray-900">{{ client.nombre_razon_social }}</h2>
-        <p class="text-sm text-gray-600 mt-1">DNI {{ client.documento }}</p>
-        <div class="flex flex-wrap gap-2 mt-3">
-          <span class="chip">{{ client.plan?.nombre ?? 'Sin plan' }}</span>
-          <span class="chip">{{ formatMoney(client.precio_referencia) }}</span>
-        </div>
-      </section>
-
-      <template v-if="!isCompleted">
-        <section ref="scannerSectionRef" class="card-compact mb-4 space-y-3 scanner-section">
-          <p class="text-sm font-medium text-gray-900">Escanear serial (SN)</p>
-          <p class="text-xs text-gray-500">
-            Enfoque el <strong>código de barras horizontal</strong> debajo de la MAC (no el QR de WiFi).
-          </p>
-
-          <div v-show="scannerVisible" class="scanner-shell rounded-xl overflow-hidden">
-            <div :id="scannerRegionId" class="scanner-region" />
-            <div class="scanner-overlay" aria-hidden="true">
-              <div class="scanner-frame">
-                <span class="scanner-frame__corner scanner-frame__corner--tl" />
-                <span class="scanner-frame__corner scanner-frame__corner--tr" />
-                <span class="scanner-frame__corner scanner-frame__corner--bl" />
-                <span class="scanner-frame__corner scanner-frame__corner--br" />
+      <template v-if="!isCompleted && !preview?.found">
+        <section ref="scannerSectionRef" class="inst-fase-panel">
+          <div class="inst-fase-panel__bar" />
+          <div class="inst-fase-panel__body">
+            <div class="inst-fase-block">
+              <div class="inst-fase-block__head">
+                <span class="inst-fase-block__icon" aria-hidden="true">📷</span>
+                <div>
+                  <h2 class="inst-fase-block__title">Escanear con cámara</h2>
+                  <p class="inst-fase-block__desc">Alinee el código en el recuadro.</p>
+                </div>
               </div>
-              <p class="scanner-hint">Coloque el código de barras del SN dentro del recuadro</p>
-            </div>
-          </div>
 
-          <p v-if="scannerStarting" class="text-xs text-gray-500 text-center py-2">Iniciando cámara…</p>
-          <p v-else-if="scannerActive && scannerEngine" class="text-[11px] text-green-700 text-center">{{ scannerEngine }}</p>
-
-          <p v-if="scannerError" class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">{{ scannerError }}</p>
-
-          <div class="flex flex-wrap gap-2">
-            <button
-              v-if="!scannerActive"
-              type="button"
-              class="btn-primary !text-xs flex-1"
-              :disabled="scannerStarting"
-              @click="startScanner"
-            >
-              {{ scannerStarting ? 'Abriendo cámara…' : 'Abrir cámara' }}
-            </button>
-            <button v-else type="button" class="btn-secondary !text-xs flex-1" @click="stopScanner">
-              Cerrar cámara
-            </button>
-          </div>
-
-          <div class="border-t border-gray-100 pt-3 space-y-2">
-            <label class="block text-xs font-medium text-gray-600">O ingrese SN manualmente</label>
-            <div class="flex gap-2">
-              <input
-                v-model="manualSn"
-                type="text"
-                class="input !py-2 !text-sm flex-1 font-mono uppercase"
-                placeholder="48575443F35191AB"
-                @keyup.enter="lookupSn(manualSn)"
-              />
-              <button type="button" class="btn-secondary !text-xs shrink-0" :disabled="previewLoading" @click="lookupSn(manualSn)">
-                {{ previewLoading ? '…' : 'Buscar' }}
+              <button
+                v-if="!scannerActive && !scannerStarting"
+                type="button"
+                class="onu-scan-camera-btn"
+                @click="startScanner"
+              >
+                <span class="onu-scan-camera-btn__ring" />
+                <span class="onu-scan-camera-btn__label">Abrir cámara</span>
               </button>
+
+              <div v-if="scannerActive || scannerStarting" class="scanner-shell">
+                <div :id="scannerRegionId" class="scanner-region" />
+                <div v-if="scannerStarting" class="scanner-placeholder scanner-placeholder--loading">
+                  <p class="text-xs text-white/90">Abriendo cámara…</p>
+                </div>
+                <div class="scanner-overlay">
+                  <div class="scanner-frame">
+                    <span class="scanner-frame__corner scanner-frame__corner--tl" />
+                    <span class="scanner-frame__corner scanner-frame__corner--tr" />
+                    <span class="scanner-frame__corner scanner-frame__corner--bl" />
+                    <span class="scanner-frame__corner scanner-frame__corner--br" />
+                  </div>
+                  <p class="scanner-hint">Código de barras del SN</p>
+                  <div v-if="scannerActive" class="scanner-actions">
+                    <button
+                      type="button"
+                      class="scanner-shutter"
+                      :disabled="capturing || previewLoading"
+                      @click="captureAndScan"
+                    >
+                      <span class="scanner-shutter__inner" />
+                      <span class="scanner-shutter__label">{{ capturing ? 'Leyendo…' : 'Escanear' }}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <p v-if="scannerActive && scannerEngine" class="scanner-status">{{ scannerEngine }}</p>
             </div>
-          </div>
-        </section>
 
-        <p v-if="previewError" class="text-xs text-red-700 bg-red-50 border border-red-100 rounded-lg px-3 py-2 mb-3">{{ previewError }}</p>
-
-        <section v-if="preview?.found" class="card-compact mb-4 border border-indigo-100 bg-indigo-50/40 space-y-3">
-          <div>
-            <p class="text-sm font-semibold text-gray-900">ONU encontrada</p>
-            <p class="text-xs text-gray-600 mt-1">{{ formatPreviewHint(preview) }}</p>
-          </div>
-
-          <div class="bg-white rounded-xl border border-gray-100 p-3 space-y-3 text-sm">
-            <div>
-              <span class="text-gray-500 text-xs block">Serial</span>
-              <p class="font-mono text-base font-bold text-gray-900 break-all">{{ preview.normalized_sn }}</p>
+            <div class="inst-fase-divider">
+              <span>o</span>
             </div>
-            <div class="grid grid-cols-2 gap-2 text-xs">
-              <div><span class="text-gray-500">Modelo</span><p class="font-medium">{{ preview.onu?.onu_type ?? '—' }}</p></div>
-              <div><span class="text-gray-500">Estado</span><p class="font-medium">{{ previewStatusLabel(preview.onu?.status) }}</p></div>
-              <div><span class="text-gray-500">OLT</span><p>{{ preview.onu?.olt ?? preview.onu?.olt_id ?? '—' }}</p></div>
-              <div><span class="text-gray-500">Puerto PON</span><p>{{ preview.onu?.board ?? '—' }} / {{ preview.onu?.port ?? '—' }}</p></div>
+
+            <div class="inst-fase-block inst-fase-block--manual">
+              <div class="inst-fase-block__head">
+                <span class="inst-fase-block__icon inst-fase-block__icon--green" aria-hidden="true">⌨</span>
+                <div>
+                  <h2 class="inst-fase-block__title">Ingresar SN manualmente</h2>
+                  <p class="inst-fase-block__desc">Si la cámara no lee el código.</p>
+                </div>
+              </div>
+
+              <div class="inst-fase-manual-row">
+                <input
+                  v-model="manualSn"
+                  type="text"
+                  class="inst-fase-manual-input"
+                  placeholder="48575443F35191AB"
+                  autocomplete="off"
+                  spellcheck="false"
+                  @keyup.enter="lookupSn(manualSn)"
+                />
+                <button
+                  type="button"
+                  class="inst-fase-manual-btn"
+                  :disabled="previewLoading || !manualSn.trim()"
+                  @click="lookupSn(manualSn)"
+                >
+                  {{ previewLoading ? '…' : 'Buscar' }}
+                </button>
+              </div>
             </div>
+
+            <p v-if="scannerError" class="inst-fase-alert inst-fase-alert--warn">{{ scannerError }}</p>
+            <p v-if="previewError" class="inst-fase-alert inst-fase-alert--error">{{ previewError }}</p>
           </div>
-
-          <p class="text-xs text-gray-600">
-            Si el serial coincide, pulse <strong>Preinstalar</strong> para registrar en SmartOLT y medir potencia.
-          </p>
-
-          <button
-            type="button"
-            class="btn-primary w-full !py-3 !text-sm font-semibold"
-            :disabled="preinstalling"
-            @click="preinstalar"
-          >
-            {{ preinstalling ? 'Registrando en SmartOLT…' : 'Preinstalar' }}
-          </button>
         </section>
       </template>
 
-      <div v-else class="card-compact text-sm text-gray-600">
-        Esta instalación ya está completada.
+      <template v-else-if="!isCompleted">
+        <p v-if="previewError" class="inst-fase-alert inst-fase-alert--error mb-2">{{ previewError }}</p>
+
+        <section v-if="preview?.found" class="inst-fase-panel">
+          <div class="inst-fase-panel__bar" />
+          <div class="inst-fase-panel__body">
+            <div class="inst-fase-block__head">
+              <span class="inst-fase-block__head-meta text-lg">✓</span>
+              <div>
+                <h2 class="inst-fase-block__title">ONU encontrada</h2>
+                <p class="inst-fase-block__desc">{{ formatPreviewHint(preview) }}</p>
+              </div>
+            </div>
+
+            <div class="inst-fase-sn">
+              <span class="inst-fase-sn__label">Serial</span>
+              <p class="inst-fase-sn__value">{{ preview.normalized_sn }}</p>
+            </div>
+
+            <div class="inst-fase-grid">
+              <div><span>Modelo</span><p>{{ preview.onu?.onu_type ?? '—' }}</p></div>
+              <div><span>Estado</span><p>{{ previewStatusLabel(preview.onu?.status) }}</p></div>
+              <div><span>OLT</span><p>{{ preview.onu?.olt ?? preview.onu?.olt_id ?? '—' }}</p></div>
+              <div><span>PON</span><p>{{ preview.onu?.board ?? '—' }} / {{ preview.onu?.port ?? '—' }}</p></div>
+            </div>
+
+            <button
+              type="button"
+              class="inst-fase-cta"
+              :disabled="preinstalling"
+              @click="preinstalar"
+            >
+              {{ preinstalling ? 'Registrando…' : 'Preinstalar en SmartOLT' }}
+            </button>
+          </div>
+        </section>
+      </template>
+
+      <div v-else class="inst-fase-panel">
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <p class="inst-fase-block__title">Instalación completada</p>
+        </div>
       </div>
     </template>
   </div>
 </template>
 
 <style scoped>
-.scanner-section {
-  scroll-margin-top: 1rem;
-  scroll-margin-bottom: 1.5rem;
+.onu-scan-camera-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.875rem;
+  border: 2px dashed #c7d2fe;
+  border-radius: 0.75rem;
+  background: linear-gradient(180deg, #f8fafc 0%, #eef2ff 100%);
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.12s;
 }
 
-.chip {
-  @apply inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-medium bg-gray-100 text-gray-700 border border-gray-200;
+.onu-scan-camera-btn:hover {
+  border-color: #818cf8;
+}
+
+.onu-scan-camera-btn:active {
+  transform: scale(0.99);
+}
+
+.onu-scan-camera-btn__ring {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 9999px;
+  border: 3px solid #4f46e5;
+  background: #fff;
+  box-shadow: 0 0 0 5px rgba(79, 70, 229, 0.12);
+  position: relative;
+}
+
+.onu-scan-camera-btn__ring::after {
+  content: '';
+  position: absolute;
+  inset: 0.5rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #6366f1, #4f46e5);
+}
+
+.onu-scan-camera-btn__label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #4338ca;
 }
 
 .scanner-shell {
   position: relative;
   width: 100%;
-  min-height: 280px;
-  height: min(56vw, 300px);
-  background: #000;
+  min-height: 220px;
+  height: min(48vw, 280px);
+  margin: 0 auto;
+  border-radius: 0.625rem;
+  overflow: hidden;
+  background: #111827;
 }
 
 .scanner-region {
   position: absolute;
   inset: 0;
   z-index: 1;
+}
+
+.scanner-placeholder {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1f2937;
+}
+
+.scanner-placeholder--loading {
+  z-index: 3;
+  background: rgba(17, 24, 39, 0.85);
 }
 
 .scanner-overlay {
@@ -375,37 +471,94 @@ onBeforeUnmount(stopScanner)
 .scanner-frame {
   position: absolute;
   left: 6%;
-  top: 50%;
+  top: 42%;
   transform: translateY(-50%);
   width: 88%;
-  height: 28%;
+  height: 26%;
   border: 2px solid rgba(255, 255, 255, 0.95);
   border-radius: 10px;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.62);
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.55);
 }
 
 .scanner-frame__corner {
   position: absolute;
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   border-color: #fff;
   border-style: solid;
 }
 
-.scanner-frame__corner--tl { top: -2px; left: -2px; border-width: 4px 0 0 4px; border-radius: 8px 0 0 0; }
-.scanner-frame__corner--tr { top: -2px; right: -2px; border-width: 4px 4px 0 0; border-radius: 0 8px 0 0; }
-.scanner-frame__corner--bl { bottom: -2px; left: -2px; border-width: 0 0 4px 4px; border-radius: 0 0 0 8px; }
-.scanner-frame__corner--br { bottom: -2px; right: -2px; border-width: 0 4px 4px 0; border-radius: 0 0 8px 0; }
+.scanner-frame__corner--tl { top: -2px; left: -2px; border-width: 3px 0 0 3px; border-radius: 6px 0 0 0; }
+.scanner-frame__corner--tr { top: -2px; right: -2px; border-width: 3px 3px 0 0; border-radius: 0 6px 0 0; }
+.scanner-frame__corner--bl { bottom: -2px; left: -2px; border-width: 0 0 3px 3px; border-radius: 0 0 0 6px; }
+.scanner-frame__corner--br { bottom: -2px; right: -2px; border-width: 0 3px 3px 0; border-radius: 0 0 6px 0; }
 
 .scanner-hint {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 10%;
+  top: 12%;
   text-align: center;
-  font-size: 11px;
+  font-size: 10px;
   color: rgba(255, 255, 255, 0.92);
-  padding: 0 12px;
+  padding: 0 8px;
+}
+
+.scanner-actions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  display: flex;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.scanner-shutter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.scanner-shutter:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.scanner-shutter__inner {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 9999px;
+  border: 3px solid #fff;
+  background: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s, background 0.12s;
+}
+
+.scanner-shutter:active:not(:disabled) .scanner-shutter__inner {
+  transform: scale(0.94);
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.scanner-shutter__label {
+  font-size: 0.625rem;
+  font-weight: 700;
+  color: #fff;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.scanner-status {
+  margin: 0.375rem 0 0;
+  text-align: center;
+  font-size: 0.625rem;
+  font-weight: 600;
+  color: #16a34a;
 }
 
 .scanner-shell :deep(.onu-scanner-video),

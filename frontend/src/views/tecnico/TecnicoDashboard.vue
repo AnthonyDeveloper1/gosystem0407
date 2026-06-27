@@ -3,16 +3,17 @@ import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import tecnicoApi from '@/services/tecnico'
 import clientsApi from '@/services/clients'
-import { useAuthStore } from '@/store/auth'
 import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
 import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
-import { formatDateLima } from '@/utils/dateFormat'
+import { useAuthStore } from '@/store/auth'
+import { formatDateLima, LIMA_TIMEZONE } from '@/utils/dateFormat'
+import { displayInstallationEstado } from '@/lib/installationBuckets'
 
 const auth = useAuthStore()
 const loading = ref(true)
-const recentLoading = ref(true)
 const error = ref('')
-const stats = ref({
+
+const inst = ref({
   asignadas_hoy: 0,
   pendientes: 0,
   en_camino: 0,
@@ -20,123 +21,111 @@ const stats = ref({
   observadas: 0,
   finalizadas_dia: 0,
 })
-const altasSummary = ref({
-  disponibles: 0,
-  asignadas_a_mi: 0,
-  en_proceso: 0,
+const altas = ref({ disponibles: 0, asignadas_a_mi: 0 })
+const tickets = ref({ activos: 0, disponibles: 0, resueltos_mes: 0 })
+const proximasInst = ref([])
+const ticketsActivos = ref([])
+
+const firstName = computed(() => {
+  const name = auth.user?.name?.trim()
+  if (!name) return 'Técnico'
+  const n = name.split(' ')[0]
+  return n.charAt(0).toUpperCase() + n.slice(1)
 })
-const ticketSummary = ref({ activos: 0, disponibles: 0 })
-const profileStats = ref(null)
-const recentItems = ref([])
 
-const firstName = computed(() => auth.user?.name?.split(' ')[0] ?? 'técnico')
-const initials = computed(() => auth.user?.name?.charAt(0)?.toUpperCase() ?? 'T')
+const greeting = computed(() => {
+  const hour = Number(
+    new Intl.DateTimeFormat('en-US', {
+      hour: 'numeric',
+      hour12: false,
+      timeZone: LIMA_TIMEZONE,
+    }).format(new Date()),
+  )
+  if (hour >= 5 && hour < 12) return `Buenos días, ${firstName.value}`
+  if (hour >= 12 && hour < 19) return `Buenas tardes, ${firstName.value}`
+  return `Buenas noches, ${firstName.value}`
+})
 
-const kpiCards = [
-  { key: 'asignadas_hoy', label: 'Asignadas hoy', hint: 'Programadas para hoy', tone: 'sky' },
-  { key: 'pendientes', label: 'Pendientes', hint: 'Por iniciar', tone: 'amber' },
-  { key: 'en_camino', label: 'En camino', hint: 'Cliente notificado', tone: 'blue' },
-  { key: 'en_proceso', label: 'En proceso', hint: 'Levantamiento activo', tone: 'indigo' },
-  { key: 'observadas', label: 'Observadas', hint: 'Requieren atención', tone: 'orange' },
-  { key: 'finalizadas_dia', label: 'Finalizadas hoy', hint: 'Completadas hoy', tone: 'green' },
-]
+const fechaHoy = computed(() =>
+  new Intl.DateTimeFormat('es-PE', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'short',
+    timeZone: LIMA_TIMEZONE,
+  }).format(new Date()),
+)
 
-const quickActions = [
-  {
-    to: '/tecnico/solicitar-altas',
-    title: 'Solicitar Altas',
-    desc: 'Ver altas libres y tomarlas a tu cargo',
-    countKey: 'disponibles',
-    countSource: 'altas',
-    border: 'border-orange-500',
-    countClass: 'text-orange-600',
-  },
-  {
-    to: '/tecnico/instalaciones',
-    title: 'Mis Instalaciones',
-    desc: 'Instalaciones asignadas a ti',
-    countKey: 'asignadas_a_mi',
-    countSource: 'altas',
-    border: 'border-primary',
-    countClass: 'text-primary',
-  },
-  {
-    to: '/tecnico/tickets',
-    title: 'Tickets',
-    desc: 'Soporte técnico en campo',
-    countKey: 'activos',
-    countSource: 'tickets',
-    border: 'border-violet-500',
-    countClass: 'text-violet-600',
-  },
-  {
-    to: '/tecnico/perfil',
-    title: 'Mi perfil',
-    desc: 'Datos, contraseña y actividad',
-    countKey: null,
-    border: 'border-slate-400',
-    countClass: 'text-slate-500',
-    staticLabel: 'Cuenta',
-  },
-]
+const enCurso = computed(() => (inst.value.en_camino ?? 0) + (inst.value.en_proceso ?? 0))
+
+const instHighlights = computed(() => [
+  { label: 'Hoy', value: inst.value.asignadas_hoy ?? 0, tone: 'blue' },
+  { label: 'En curso', value: enCurso.value, tone: 'indigo' },
+  { label: 'Listas hoy', value: inst.value.finalizadas_dia ?? 0, tone: 'green' },
+])
+
+const instChips = computed(() => [
+  { label: 'Pendientes', value: inst.value.pendientes ?? 0 },
+  { label: 'En camino', value: inst.value.en_camino ?? 0 },
+  { label: 'En proceso', value: inst.value.en_proceso ?? 0 },
+  { label: 'Observadas', value: inst.value.observadas ?? 0 },
+])
+
+const ticketHighlights = computed(() => [
+  { label: 'Activos', value: tickets.value.activos ?? 0, tone: 'violet' },
+  { label: 'Libres', value: tickets.value.disponibles ?? 0, tone: 'orange' },
+  { label: 'Mes', value: tickets.value.resueltos_mes ?? 0, tone: 'green' },
+])
 
 function displayEstado(row) {
-  const inst = row.installation
-  const estado = inst?.estado ?? row.estado ?? ''
-  const map = {
-    pendiente: 'Pendiente',
-    programada: 'Programada',
-    en_camino: 'En camino',
-    en_proceso: 'En proceso',
-    observado: 'Observado',
-    finalizado: 'Finalizado',
-    completado: 'Completada',
-    cancelado: 'Cancelada',
-  }
-  return map[estado] ?? estado ?? '—'
+  return displayInstallationEstado(row)
 }
 
-function actionCount(action) {
-  if (action.staticLabel) return action.staticLabel
-  if (action.countSource === 'altas') {
-    return altasSummary.value[action.countKey] ?? 0
+function estadoPriority(row) {
+  const order = {
+    'En camino': 0,
+    'En proceso': 1,
+    Observado: 2,
+    Programada: 3,
+    Pendiente: 4,
   }
-  if (action.countSource === 'tickets') {
-    return ticketSummary.value[action.countKey] ?? 0
-  }
-  return stats.value[action.countKey] ?? 0
+  return order[displayEstado(row)] ?? 9
 }
 
-async function loadRecent() {
-  recentLoading.value = true
-  try {
-    const { data } = await clientsApi.list()
-    recentItems.value = (data.data ?? []).slice(0, 5)
-  } catch {
-    recentItems.value = []
-  } finally {
-    recentLoading.value = false
-  }
+function rowCodigo(row) {
+  return row.codigo ?? row.installation?.codigo ?? null
+}
+
+function rowOt(row) {
+  return row.ot_code ?? row.installation?.ot_code ?? null
+}
+
+function rowFecha(row) {
+  const f = row.installation?.fecha_programada ?? row.installation?.fecha
+  return f ? formatDateLima(f) : null
 }
 
 async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [resumenRes, altasRes, perfilRes, ticketsRes] = await Promise.all([
+    const [resumenRes, altasRes, ticketsRes, activosRes, clientsRes] = await Promise.all([
       tecnicoApi.resumen(),
       tecnicoApi.listAltasDisponibles().catch(() => ({ data: { data: { summary: {} } } })),
-      tecnicoApi.perfil().catch(() => ({ data: { data: null } })),
       tecnicoApi.ticketsResumen().catch(() => ({ data: { data: {} } })),
+      tecnicoApi.ticketsActivos().catch(() => ({ data: { data: { items: [] } } })),
+      clientsApi.list().catch(() => ({ data: { data: [] } })),
     ])
-    stats.value = { ...stats.value, ...(resumenRes.data.data ?? {}) }
-    altasSummary.value = {
-      ...altasSummary.value,
-      ...(altasRes.data?.data?.summary ?? {}),
-    }
-    ticketSummary.value = ticketsRes.data?.data ?? ticketSummary.value
-    profileStats.value = perfilRes.data?.data ?? null
-    await loadRecent()
+
+    inst.value = { ...inst.value, ...(resumenRes.data?.data ?? {}) }
+    altas.value = { ...altas.value, ...(altasRes.data?.data?.summary ?? {}) }
+    tickets.value = { ...tickets.value, ...(ticketsRes.data?.data ?? {}) }
+    ticketsActivos.value = (activosRes.data?.data?.items ?? []).slice(0, 3)
+
+    const clients = clientsRes.data?.data ?? clientsRes.data ?? []
+    proximasInst.value = [...clients]
+      .filter((r) => !['Finalizado', 'Completada', 'Instalada', 'Rechazada', 'Cancelada'].includes(displayEstado(r)))
+      .sort((a, b) => estadoPriority(a) - estadoPriority(b))
+      .slice(0, 3)
   } catch (e) {
     error.value = e.response?.data?.message ?? 'No se pudo cargar el resumen.'
   } finally {
@@ -149,269 +138,457 @@ onMounted(load)
 
 <template>
   <div class="page-content tecnico-module tecnico-dash" data-module="app">
-    <header class="tecnico-dash__header">
-      <div class="tecnico-dash__header-main">
-        <div class="tecnico-dash__avatar">{{ initials }}</div>
-        <div>
-          <p class="tecnico-dash__eyebrow">Portal técnico · GO Fibra</p>
-          <h1 class="tecnico-dash__title">Hola, {{ firstName }}</h1>
-          <p class="tecnico-dash__subtitle">
-            DNI {{ auth.user?.dni ?? '—' }}
-            <span class="text-gray-300 mx-1">·</span>
-            {{ profileStats?.stats?.activas ?? 0 }} instalaciones activas
-          </p>
-        </div>
+    <header class="tecnico-dash__head">
+      <div class="min-w-0">
+        <h1 class="tecnico-dash__greeting">{{ greeting }}</h1>
+        <p class="tecnico-dash__date">{{ fechaHoy }}</p>
       </div>
-      <RouterLink to="/tecnico/perfil" class="tecnico-dash__profile-btn">
-        Mi perfil
+      <RouterLink to="/tecnico/perfil" class="tecnico-dash__avatar" :title="auth.user?.name">
+        {{ auth.user?.name?.charAt(0)?.toUpperCase() ?? 'T' }}
       </RouterLink>
     </header>
 
-    <p v-if="error" class="alert-error">{{ error }}</p>
+    <p v-if="error" class="alert-error !text-xs !py-2">{{ error }}</p>
+    <div v-if="loading" class="tecnico-dash__loading">Cargando…</div>
 
-    <div v-if="loading" class="tecnico-loading">Cargando dashboard...</div>
+    <div v-else class="tecnico-dash__grid">
+      <!-- Instalaciones -->
+      <section class="tecnico-dash__panel tecnico-dash__panel--inst">
+        <div class="tecnico-dash__panel-bar" />
+        <div class="tecnico-dash__panel-inner">
+          <div class="tecnico-dash__panel-top">
+            <h2 class="tecnico-dash__panel-title">Instalaciones</h2>
+            <RouterLink to="/tecnico/instalaciones" class="tecnico-dash__panel-link">Ver todas</RouterLink>
+          </div>
 
-    <template v-else>
-      <section class="tecnico-dash-hero" aria-labelledby="tecnico-hero-title">
-        <div class="tecnico-dash-hero__badge">Hoy</div>
-        <h2 id="tecnico-hero-title" class="tecnico-dash-hero__title">Tu jornada de instalaciones</h2>
-        <p class="tecnico-dash-hero__text">
-          Solicita altas libres, atiende tus instalaciones asignadas y finaliza levantamientos desde el portal.
-        </p>
-        <div class="tecnico-dash-hero__metrics">
-          <div class="tecnico-dash-hero__metric tecnico-dash-hero__metric--blue">
-            <span class="tecnico-dash-hero__metric-value">{{ stats.asignadas_hoy ?? 0 }}</span>
-            <span class="tecnico-dash-hero__metric-label">Asignadas hoy</span>
-          </div>
-          <div class="tecnico-dash-hero__metric tecnico-dash-hero__metric--green">
-            <span class="tecnico-dash-hero__metric-value">{{ stats.finalizadas_dia ?? 0 }}</span>
-            <span class="tecnico-dash-hero__metric-label">Finalizadas</span>
-          </div>
-          <div class="tecnico-dash-hero__metric tecnico-dash-hero__metric--amber">
-            <span class="tecnico-dash-hero__metric-value">{{ altasSummary.disponibles ?? 0 }}</span>
-            <span class="tecnico-dash-hero__metric-label">Altas libres</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="tecnico-dash__actions" aria-label="Accesos rápidos">
-        <RouterLink
-          v-for="action in quickActions"
-          :key="action.to"
-          :to="action.to"
-          class="tecnico-dash__action-card card-compact border-l-4"
-          :class="action.border"
-        >
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <p class="text-sm font-bold text-gray-900">{{ action.title }}</p>
-              <p class="text-xs text-gray-500 mt-1">{{ action.desc }}</p>
+          <div class="tecnico-dash__highlights">
+            <div
+              v-for="item in instHighlights"
+              :key="item.label"
+              class="tecnico-dash__highlight"
+              :class="`tecnico-dash__highlight--${item.tone}`"
+            >
+              <span class="tecnico-dash__highlight-val">{{ item.value }}</span>
+              <span class="tecnico-dash__highlight-lbl">{{ item.label }}</span>
             </div>
-            <span class="text-xl font-bold" :class="action.countClass">
-              {{ actionCount(action) }}
+          </div>
+
+          <div class="tecnico-dash__chips">
+            <span v-for="chip in instChips" :key="chip.label" class="tecnico-dash__chip">
+              {{ chip.label }} <strong>{{ chip.value }}</strong>
             </span>
           </div>
-          <p class="text-[11px] text-primary mt-2 font-medium">Abrir →</p>
-        </RouterLink>
-      </section>
 
-      <section class="tecnico-dash__kpis" aria-label="Indicadores del día">
-        <div
-          v-for="card in kpiCards"
-          :key="card.key"
-          class="tecnico-dash__kpi card-compact"
-          :class="`tecnico-dash__kpi--${card.tone}`"
-        >
-          <p class="tecnico-dash__kpi-label">{{ card.label }}</p>
-          <p class="tecnico-dash__kpi-value">{{ stats[card.key] ?? 0 }}</p>
-          <p class="tecnico-dash__kpi-hint">{{ card.hint }}</p>
-        </div>
-      </section>
-
-      <section class="tecnico-dash__recent card-compact">
-        <div class="tecnico-dash__recent-head">
-          <div>
-            <h2 class="tecnico-dash__recent-title">Instalaciones recientes</h2>
-            <p class="tecnico-dash__recent-sub">Últimas asignadas a tu bandeja</p>
-          </div>
-          <RouterLink to="/tecnico/instalaciones" class="text-xs font-medium text-primary hover:underline">
-            Ver todas →
-          </RouterLink>
-        </div>
-
-        <div v-if="recentLoading" class="tecnico-loading py-6">Cargando...</div>
-
-        <div v-else-if="!recentItems.length" class="tecnico-dash__recent-empty">
-          <p>No tienes instalaciones asignadas todavía.</p>
-          <RouterLink to="/tecnico/solicitar-altas" class="btn-primary !text-xs !py-2 !px-4 mt-3 inline-flex">
-            Ir a Solicitar Altas
-          </RouterLink>
-        </div>
-
-        <ul v-else class="tecnico-dash__recent-list">
-          <li v-for="row in recentItems" :key="row.id">
-            <RouterLink :to="`/tecnico/instalaciones/${row.id}/evidencias`" class="tecnico-dash__recent-item">
-              <div class="tecnico-dash__recent-item-main">
-                <p class="tecnico-dash__recent-name">{{ row.nombre_razon_social }}</p>
-                <p class="tecnico-dash__recent-meta flex flex-wrap items-center gap-1">
-                  <InstallationCodeBadge :codigo="row.codigo ?? `#${row.id}`" :ot-code="row.ot_code" />
-                  <span v-if="row.plan"> · {{ row.plan }}</span>
-                </p>
-              </div>
-              <div class="tecnico-dash__recent-item-side">
-                <InstallationStatusBadge :label="displayEstado(row)" />
-                <span class="tecnico-dash__recent-date">
-                  {{ row.programada ? formatDateLima(row.programada) : '—' }}
-                </span>
-              </div>
+          <div class="tecnico-dash__actions">
+            <RouterLink to="/tecnico/solicitar-altas" class="tecnico-dash__btn tecnico-dash__btn--altas">
+              Solicitar altas
+              <span v-if="altas.disponibles" class="tecnico-dash__btn-badge">{{ altas.disponibles }}</span>
             </RouterLink>
-          </li>
-        </ul>
+            <RouterLink to="/tecnico/instalaciones" class="tecnico-dash__btn tecnico-dash__btn--ghost">
+              Mis {{ altas.asignadas_a_mi ?? 0 }} asignadas
+            </RouterLink>
+          </div>
+
+          <div v-if="proximasInst.length" class="tecnico-dash__list-wrap">
+            <p class="tecnico-dash__list-title">Próximas en tu bandeja</p>
+            <ul class="tecnico-dash__list">
+              <li v-for="row in proximasInst" :key="row.id">
+                <RouterLink :to="`/tecnico/instalaciones/${row.id}/evidencias`" class="tecnico-dash__list-item">
+                  <div class="tecnico-dash__list-main">
+                    <InstallationCodeBadge :codigo="rowCodigo(row)" :ot-code="rowOt(row)" />
+                    <span class="tecnico-dash__list-name">{{ row.nombre_razon_social }}</span>
+                  </div>
+                  <div class="tecnico-dash__list-side">
+                    <InstallationStatusBadge :label="displayEstado(row)" />
+                    <span v-if="rowFecha(row)" class="tecnico-dash__list-date">{{ rowFecha(row) }}</span>
+                  </div>
+                </RouterLink>
+              </li>
+            </ul>
+          </div>
+        </div>
       </section>
-    </template>
+
+      <!-- Tickets -->
+      <section class="tecnico-dash__panel tecnico-dash__panel--tkt">
+        <div class="tecnico-dash__panel-bar" />
+        <div class="tecnico-dash__panel-inner">
+          <div class="tecnico-dash__panel-top">
+            <h2 class="tecnico-dash__panel-title">Tickets</h2>
+            <RouterLink to="/tecnico/tickets" class="tecnico-dash__panel-link">Ver bandeja</RouterLink>
+          </div>
+
+          <div class="tecnico-dash__highlights">
+            <div
+              v-for="item in ticketHighlights"
+              :key="item.label"
+              class="tecnico-dash__highlight"
+              :class="`tecnico-dash__highlight--${item.tone}`"
+            >
+              <span class="tecnico-dash__highlight-val">{{ item.value }}</span>
+              <span class="tecnico-dash__highlight-lbl">{{ item.label }}</span>
+            </div>
+          </div>
+
+          <RouterLink
+            v-if="tickets.disponibles"
+            to="/tecnico/tickets"
+            class="tecnico-dash__alert"
+          >
+            {{ tickets.disponibles }} ticket{{ tickets.disponibles === 1 ? '' : 's' }} disponible{{ tickets.disponibles === 1 ? '' : 's' }} para tomar
+          </RouterLink>
+
+          <div v-if="ticketsActivos.length" class="tecnico-dash__list-wrap">
+            <p class="tecnico-dash__list-title">Tus tickets activos</p>
+            <ul class="tecnico-dash__list">
+              <li v-for="tkt in ticketsActivos" :key="tkt.id">
+                <RouterLink :to="`/tecnico/tickets/${tkt.id}`" class="tecnico-dash__list-item">
+                  <div class="tecnico-dash__list-main">
+                    <span class="tecnico-dash__tkt-num">{{ tkt.numero }}</span>
+                    <span class="tecnico-dash__list-name">{{ tkt.cliente }}</span>
+                  </div>
+                  <div class="tecnico-dash__list-side">
+                    <span class="tecnico-dash__tkt-estado">{{ tkt.estado_label }}</span>
+                  </div>
+                </RouterLink>
+              </li>
+            </ul>
+          </div>
+
+          <p v-else-if="!tickets.disponibles" class="tecnico-dash__empty">
+            Sin tickets activos por ahora.
+          </p>
+        </div>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.tecnico-loading {
-  @apply text-center py-10 text-sm text-gray-400;
+.tecnico-dash {
+  max-width: 42rem;
+  margin-inline: auto;
 }
 
-.tecnico-dash__header {
-  @apply flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5;
+@media (min-width: 1024px) {
+  .tecnico-dash {
+    max-width: none;
+  }
 }
 
-.tecnico-dash__header-main {
-  @apply flex items-center gap-3;
+.tecnico-dash__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.tecnico-dash__greeting {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--go-text, #111827);
+  line-height: 1.2;
+}
+
+.tecnico-dash__date {
+  margin-top: 0.125rem;
+  font-size: 0.75rem;
+  color: #9ca3af;
+  text-transform: capitalize;
 }
 
 .tecnico-dash__avatar {
-  @apply w-12 h-12 rounded-2xl flex items-center justify-center text-lg font-bold text-white shrink-0;
-  background: linear-gradient(135deg, #2563eb, #1e40af);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.25);
 }
 
-.tecnico-dash__eyebrow {
-  @apply text-[11px] font-semibold uppercase tracking-wider text-primary mb-0.5;
+.tecnico-dash__loading {
+  text-align: center;
+  padding: 2.5rem 0;
+  font-size: 0.8125rem;
+  color: #9ca3af;
 }
 
-.tecnico-dash__title {
-  @apply text-xl sm:text-2xl font-bold text-gray-900 leading-tight;
+.tecnico-dash__grid {
+  display: grid;
+  gap: 0.75rem;
 }
 
-.tecnico-dash__subtitle {
-  @apply text-sm text-gray-500 mt-0.5;
+@media (min-width: 1024px) {
+  .tecnico-dash__grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    align-items: start;
+  }
 }
 
-.tecnico-dash__profile-btn {
-  @apply inline-flex items-center justify-center px-4 py-2 rounded-xl text-sm font-semibold
-    border border-gray-200 bg-white text-gray-700 hover:bg-gray-50 transition-colors shrink-0;
+.tecnico-dash__panel {
+  position: relative;
+  border-radius: 0.875rem;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
-.tecnico-dash-hero {
-  @apply relative overflow-hidden rounded-2xl p-5 sm:p-6 mb-4 text-white;
-  background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 55%, #3b82f6 100%);
+.tecnico-dash__panel-bar {
+  height: 3px;
 }
 
-.tecnico-dash-hero__badge {
-  @apply inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider mb-3;
-  background: rgba(255, 255, 255, 0.2);
+.tecnico-dash__panel--inst .tecnico-dash__panel-bar {
+  background: linear-gradient(90deg, #f97316, #fb923c);
 }
 
-.tecnico-dash-hero__title {
-  @apply text-lg sm:text-xl font-bold mb-1;
+.tecnico-dash__panel--tkt .tecnico-dash__panel-bar {
+  background: linear-gradient(90deg, #7c3aed, #a78bfa);
 }
 
-.tecnico-dash-hero__text {
-  @apply text-sm text-blue-100 max-w-xl mb-5;
+.tecnico-dash__panel-inner {
+  padding: 0.75rem 0.875rem 0.875rem;
 }
 
-.tecnico-dash-hero__metrics {
-  @apply grid grid-cols-3 gap-3;
+.tecnico-dash__panel-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
 }
 
-.tecnico-dash-hero__metric {
-  @apply rounded-xl px-3 py-3 text-center;
-  background: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(4px);
+.tecnico-dash__panel-title {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #111827;
 }
 
-.tecnico-dash-hero__metric-value {
-  @apply block text-2xl font-bold;
+.tecnico-dash__panel-link {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--go-primary, #2563eb);
 }
 
-.tecnico-dash-hero__metric-label {
-  @apply block text-[10px] uppercase tracking-wide text-blue-100 mt-0.5;
+.tecnico-dash__highlights {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+}
+
+.tecnico-dash__highlight {
+  text-align: center;
+  padding: 0.5rem 0.25rem;
+  border-radius: 0.5rem;
+  background: #f9fafb;
+  border: 1px solid #f3f4f6;
+}
+
+.tecnico-dash__highlight-val {
+  display: block;
+  font-size: 1.125rem;
+  font-weight: 800;
+  line-height: 1;
+  color: #111827;
+}
+
+.tecnico-dash__highlight-lbl {
+  display: block;
+  margin-top: 0.125rem;
+  font-size: 0.5625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #9ca3af;
+}
+
+.tecnico-dash__highlight--blue .tecnico-dash__highlight-val { color: #2563eb; }
+.tecnico-dash__highlight--indigo .tecnico-dash__highlight-val { color: #4f46e5; }
+.tecnico-dash__highlight--green .tecnico-dash__highlight-val { color: #16a34a; }
+.tecnico-dash__highlight--violet .tecnico-dash__highlight-val { color: #7c3aed; }
+.tecnico-dash__highlight--orange .tecnico-dash__highlight-val { color: #ea580c; }
+
+.tecnico-dash__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.625rem;
+}
+
+.tecnico-dash__chip {
+  font-size: 0.625rem;
+  color: #6b7280;
+  background: #f3f4f6;
+  border-radius: 9999px;
+  padding: 0.2rem 0.5rem;
+}
+
+.tecnico-dash__chip strong {
+  color: #374151;
+  font-weight: 700;
 }
 
 .tecnico-dash__actions {
-  @apply grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-4;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.375rem;
+  margin-bottom: 0.625rem;
 }
 
-.tecnico-dash__action-card {
-  @apply border-l-4 hover:shadow-md transition-shadow block;
+.tecnico-dash__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+  transition: opacity 0.15s ease;
 }
 
-.tecnico-dash__kpis {
-  @apply grid grid-cols-2 lg:grid-cols-3 gap-3 mb-4;
+.tecnico-dash__btn--altas {
+  background: #fff7ed;
+  color: #c2410c;
+  border: 1px solid #fed7aa;
 }
 
-.tecnico-dash__kpi-label {
-  @apply text-xs text-gray-500 mb-1;
+.tecnico-dash__btn--ghost {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
 }
 
-.tecnico-dash__kpi-value {
-  @apply text-2xl font-bold text-gray-900;
+.tecnico-dash__btn-badge {
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.3rem;
+  border-radius: 9999px;
+  background: #f97316;
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 700;
+  line-height: 1.125rem;
 }
 
-.tecnico-dash__kpi-hint {
-  @apply text-[10px] text-gray-400 mt-1;
+.tecnico-dash__alert {
+  display: block;
+  margin-bottom: 0.5rem;
+  padding: 0.45rem 0.625rem;
+  border-radius: 0.5rem;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #c2410c;
+  text-align: center;
 }
 
-.tecnico-dash__kpi--sky { @apply border-t-2 border-sky-400; }
-.tecnico-dash__kpi--amber { @apply border-t-2 border-amber-400; }
-.tecnico-dash__kpi--blue { @apply border-t-2 border-blue-500; }
-.tecnico-dash__kpi--indigo { @apply border-t-2 border-indigo-500; }
-.tecnico-dash__kpi--orange { @apply border-t-2 border-orange-500; }
-.tecnico-dash__kpi--green { @apply border-t-2 border-green-500; }
-
-.tecnico-dash__recent-head {
-  @apply flex items-start justify-between gap-3 mb-4;
+.tecnico-dash__list-wrap {
+  border-top: 1px solid #f3f4f6;
+  padding-top: 0.5rem;
 }
 
-.tecnico-dash__recent-title {
-  @apply text-sm font-bold text-gray-900;
+.tecnico-dash__list-title {
+  font-size: 0.625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #9ca3af;
+  margin-bottom: 0.375rem;
 }
 
-.tecnico-dash__recent-sub {
-  @apply text-xs text-gray-500 mt-0.5;
+.tecnico-dash__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }
 
-.tecnico-dash__recent-empty {
-  @apply text-center py-8 text-sm text-gray-500;
+.tecnico-dash__list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.5rem;
+  border-radius: 0.5rem;
+  background: #fafafa;
+  border: 1px solid transparent;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
-.tecnico-dash__recent-list {
-  @apply divide-y divide-gray-100;
+.tecnico-dash__list-item:hover {
+  background: #f3f4f6;
+  border-color: #e5e7eb;
 }
 
-.tecnico-dash__recent-item {
-  @apply flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-3
-    hover:bg-gray-50 -mx-2 px-2 rounded-xl transition-colors;
+.tecnico-dash__list-main {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 0;
+  flex: 1;
 }
 
-.tecnico-dash__recent-name {
-  @apply text-sm font-semibold text-gray-900;
+.tecnico-dash__list-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #111827;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.tecnico-dash__recent-meta {
-  @apply text-[11px] text-gray-500 mt-0.5;
+.tecnico-dash__list-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.125rem;
+  flex-shrink: 0;
 }
 
-.tecnico-dash__recent-item-side {
-  @apply flex items-center gap-3 shrink-0;
+.tecnico-dash__list-date {
+  font-size: 0.5625rem;
+  color: #9ca3af;
+  font-family: ui-monospace, monospace;
 }
 
-.tecnico-dash__recent-date {
-  @apply text-[11px] text-gray-400 font-mono;
+.tecnico-dash__tkt-num {
+  font-family: ui-monospace, monospace;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: #6b7280;
+  flex-shrink: 0;
+}
+
+.tecnico-dash__tkt-estado {
+  font-size: 0.5625rem;
+  font-weight: 600;
+  color: #7c3aed;
+  background: #f5f3ff;
+  padding: 0.1rem 0.35rem;
+  border-radius: 9999px;
+}
+
+.tecnico-dash__empty {
+  font-size: 0.75rem;
+  color: #9ca3af;
+  text-align: center;
+  padding: 0.75rem 0;
+}
+
+.tecnico-dash__list-main :deep(.installation-ot-badge),
+.tecnico-dash__list-main :deep(.font-mono) {
+  font-size: 0.625rem;
+  padding: 0.05rem 0.35rem;
 }
 </style>

@@ -1,12 +1,14 @@
 <script setup>
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, RouterLink } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import InstallationActionsMenu from '@/components/instalaciones/InstallationActionsMenu.vue'
 import InstallationStatusBadge from '@/components/instalaciones/InstallationStatusBadge.vue'
 import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBadge.vue'
 import InstalacionesSolicitudesTecnicos from '@/components/instalaciones/InstalacionesSolicitudesTecnicos.vue'
+import TecnicoAltaCard from '@/components/tecnico/TecnicoAltaCard.vue'
 import installationsApi from '@/services/installations'
+import tecnicoApi from '@/services/tecnico'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import api from '@/services/api'
 import { useAuthStore } from '@/store/auth'
@@ -18,6 +20,10 @@ import {
   displayInstallationEstado,
   matchesInstallationBucket,
 } from '@/lib/installationBuckets'
+import {
+  installationListRowToAltaCard,
+  installationCardVariant,
+} from '@/utils/tecnicoAltaCard'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,8 +38,42 @@ const pageTitle = computed(() => {
   if (isPendientesTray.value) return 'Pendientes de instalación'
   return bucketMeta.value.title
 })
+const tecnicoJornadaStats = ref(null)
+
+const tecnicoEnCurso = computed(() => {
+  const s = tecnicoJornadaStats.value ?? {}
+  return (s.en_camino ?? 0) + (s.en_proceso ?? 0)
+})
+
+const tecnicoHighlights = computed(() => {
+  const s = tecnicoJornadaStats.value ?? {}
+  return [
+    { key: 'hoy', label: 'Hoy', value: s.asignadas_hoy ?? 0, tone: 'blue', period: 'hoy' },
+    { key: 'curso', label: 'En curso', value: tecnicoEnCurso.value, tone: 'indigo', estado: 'en_curso' },
+    { key: 'listas', label: 'Listas hoy', value: s.finalizadas_dia ?? 0, tone: 'green', estado: 'finalizadas', period: 'hoy' },
+  ]
+})
+
+const tecnicoJornadaChips = computed(() => {
+  const s = tecnicoJornadaStats.value ?? {}
+  return [
+    { key: 'pendientes', label: 'Pendientes', value: s.pendientes ?? 0, estado: 'por_hacer' },
+    { key: 'en_camino', label: 'En camino', value: s.en_camino ?? 0, estado: 'en_curso' },
+    { key: 'en_proceso', label: 'En proceso', value: s.en_proceso ?? 0, estado: 'en_curso' },
+    { key: 'observadas', label: 'Observadas', value: s.observadas ?? 0, estado: 'observadas' },
+  ]
+})
+
+const hasTecnicoActiveFilters = computed(
+  () =>
+    Boolean(search.value.trim())
+    || tecnicoEstadoFilter.value !== 'todas'
+    || tecnicoPeriodFilter.value !== 'todos'
+    || tecnicoSort.value !== 'prioridad',
+)
+
 const pageSubtitle = computed(() => {
-  if (tecnicoMode.value) return 'Módulo central de instalaciones filtrado por tus asignaciones.'
+  if (tecnicoMode.value) return ''
   if (isPendientesTray.value) return 'Instalaciones por asignar y solicitudes de técnicos por aprobar.'
   return bucketMeta.value.subtitle
 })
@@ -57,6 +97,29 @@ const filterTecnologia = ref('')
 const periodFilter = ref('todos')
 const dateFrom = ref('')
 const dateTo = ref('')
+
+const tecnicoEstadoFilter = ref('todas')
+const tecnicoPeriodFilter = ref('todos')
+const tecnicoSort = ref('prioridad')
+
+const tecnicoEstadoTabs = [
+  { key: 'todas', label: 'Todas' },
+  { key: 'por_hacer', label: 'Por hacer' },
+  { key: 'en_curso', label: 'En curso' },
+  { key: 'observadas', label: 'Observadas' },
+  { key: 'finalizadas', label: 'Listas' },
+]
+
+const tecnicoPeriodTabs = [
+  { key: 'todos', label: 'Todas' },
+  { key: 'hoy', label: 'Hoy' },
+  { key: 'semana', label: 'Semana' },
+]
+
+const tecnicoSortTabs = [
+  { key: 'prioridad', label: 'Prioridad' },
+  { key: 'fecha', label: 'Fecha' },
+]
 
 const atenderForm = reactive({
   factibilidad: 'pendiente',
@@ -289,6 +352,97 @@ function matchesPeriod(row) {
   }
 }
 
+function matchesTecnicoEstado(row) {
+  const e = displayEstado(row)
+  switch (tecnicoEstadoFilter.value) {
+    case 'por_hacer':
+      return ['Pendiente', 'Programada'].includes(e)
+    case 'en_curso':
+      return ['En camino', 'En proceso'].includes(e)
+    case 'observadas':
+      return e === 'Observado'
+    case 'finalizadas':
+      return ['Instalada', 'Completada', 'Finalizado'].includes(e)
+    default:
+      return true
+  }
+}
+
+function matchesTecnicoPeriod(row) {
+  if (tecnicoPeriodFilter.value === 'todos') return true
+  const d = rowDate(row)
+  if (!d) return false
+  const today = startOfDay(new Date())
+  if (tecnicoPeriodFilter.value === 'hoy') {
+    return startOfDay(d).getTime() === today.getTime()
+  }
+  if (tecnicoPeriodFilter.value === 'semana') {
+    const weekStart = new Date(today)
+    weekStart.setDate(today.getDate() - today.getDay())
+    return d >= weekStart
+  }
+  return true
+}
+
+function tecnicoEstadoSortRank(row) {
+  const order = {
+    'En camino': 0,
+    'En proceso': 1,
+    Observado: 2,
+    Programada: 3,
+    Pendiente: 4,
+    Finalizado: 5,
+    Completada: 6,
+    Instalada: 7,
+    Rechazada: 8,
+    Cancelada: 9,
+  }
+  return order[displayEstado(row)] ?? 10
+}
+
+function tecnicoRowsAfterSearchPeriod(list) {
+  const q = search.value.trim().toLowerCase()
+  return list.filter((row) => {
+    if (q) {
+      const haystack = [
+        row.nombre_razon_social,
+        row.documento,
+        row.telefono_1,
+        row.codigo,
+        row.ot_code,
+        row.installation?.ot_code,
+        row.direccion,
+      ].join(' ').toLowerCase()
+      if (!haystack.includes(q)) return false
+    }
+    if (!matchesTecnicoPeriod(row)) return false
+    return true
+  })
+}
+
+const tecnicoTabCounts = computed(() => {
+  const base = tecnicoRowsAfterSearchPeriod(rows.value)
+  return {
+    todas: base.length,
+    por_hacer: base.filter((r) => ['Pendiente', 'Programada'].includes(displayEstado(r))).length,
+    en_curso: base.filter((r) => ['En camino', 'En proceso'].includes(displayEstado(r))).length,
+    observadas: base.filter((r) => displayEstado(r) === 'Observado').length,
+    finalizadas: base.filter((r) => ['Instalada', 'Completada', 'Finalizado'].includes(displayEstado(r))).length,
+  }
+})
+
+function applyTecnicoHighlight(item) {
+  if (item.estado) tecnicoEstadoFilter.value = item.estado
+  if (item.period) tecnicoPeriodFilter.value = item.period
+}
+
+function clearTecnicoFilters() {
+  search.value = ''
+  tecnicoEstadoFilter.value = 'todas'
+  tecnicoPeriodFilter.value = 'todos'
+  tecnicoSort.value = 'prioridad'
+}
+
 const tecnicos = computed(() => {
   const names = new Set(['Sin asignar'])
   rows.value.forEach((r) => {
@@ -298,9 +452,33 @@ const tecnicos = computed(() => {
   return [...names].sort((a, b) => (a === 'Sin asignar' ? -1 : a.localeCompare(b)))
 })
 
+function canShowTechnicianAction(row) {
+  const e = displayEstado(row)
+  return !['Instalada', 'Completada', 'Finalizado', 'Rechazada', 'Cancelada'].includes(e)
+}
+
+const tecnicoCardRows = computed(() =>
+  filteredRows.value.map((row) => ({
+    ...installationListRowToAltaCard(row, displayEstado),
+    _variant: installationCardVariant(displayEstado(row)),
+    _actionLabel: primaryActionLabel(row),
+    _showAction: canShowTechnicianAction(row),
+  })),
+)
+
+function onTecnicoCardAction(cardRow) {
+  const row = filteredRows.value.find((r) => r.id === cardRow.client_id)
+  if (!row) return
+  if (canTechnicianStart(row)) {
+    iniciarInstalacion(row)
+  } else {
+    goToAtender(row)
+  }
+}
+
 const filteredRows = computed(() => {
   const q = search.value.trim().toLowerCase()
-  return rows.value.filter((row) => {
+  let list = rows.value.filter((row) => {
     if (!tecnicoMode.value && !matchesInstallationBucket(row, activeBucket.value)) return false
     if (q) {
       const haystack = [row.nombre_razon_social, row.documento, row.telefono_1, row.codigo, row.ot_code, row.installation?.ot_code].join(' ').toLowerCase()
@@ -308,9 +486,29 @@ const filteredRows = computed(() => {
     }
     if (filterTecnico.value && row.installation?.tecnico?.name !== filterTecnico.value) return false
     if (filterTecnologia.value && row.tecnologia !== filterTecnologia.value) return false
-    if (!matchesPeriod(row)) return false
+    if (tecnicoMode.value) {
+      if (!matchesTecnicoEstado(row)) return false
+      if (!matchesTecnicoPeriod(row)) return false
+    } else if (!matchesPeriod(row)) {
+      return false
+    }
     return true
   })
+
+  if (tecnicoMode.value) {
+    list = [...list]
+    if (tecnicoSort.value === 'prioridad') {
+      list.sort((a, b) => tecnicoEstadoSortRank(a) - tecnicoEstadoSortRank(b))
+    } else {
+      list.sort((a, b) => {
+        const da = rowDate(a)?.getTime() ?? Number.MAX_SAFE_INTEGER
+        const db = rowDate(b)?.getTime() ?? Number.MAX_SAFE_INTEGER
+        return da - db
+      })
+    }
+  }
+
+  return list
 })
 
 const pendingWithoutTechnicianRows = computed(() =>
@@ -398,6 +596,7 @@ function clearFilters() {
   periodFilter.value = 'todos'
   dateFrom.value = ''
   dateTo.value = ''
+  if (tecnicoMode.value) clearTecnicoFilters()
 }
 
 function resetActionForms(row) {
@@ -610,12 +809,21 @@ async function load() {
   error.value = ''
   try {
     const listParams = tecnicoMode.value ? {} : { bucket: activeBucket.value }
-    const [{ data: listRes }, { data: summaryRes }] = await Promise.all([
+    const requests = [
       installationsApi.list(listParams),
       installationsApi.summary().catch(() => ({ data: { data: { pendientes_count: 0, items: [] } } })),
-    ])
-    rows.value = listRes.data ?? []
-    pendingSummary.value = summaryRes.data ?? { pendientes_count: 0, items: [] }
+    ]
+    if (tecnicoMode.value) {
+      requests.push(tecnicoApi.resumen().catch(() => ({ data: { data: null } })))
+    }
+    const results = await Promise.all(requests)
+    const listRes = results[0]
+    const summaryRes = results[1]
+    rows.value = listRes.data?.data ?? listRes.data ?? []
+    pendingSummary.value = summaryRes.data?.data ?? summaryRes.data ?? { pendientes_count: 0, items: [] }
+    if (tecnicoMode.value) {
+      tecnicoJornadaStats.value = results[2]?.data?.data ?? null
+    }
     selectedIds.value = new Set()
   } catch {
     error.value = 'No se pudieron cargar las instalaciones.'
@@ -632,6 +840,15 @@ onMounted(async () => {
 watch(
   () => route.path,
   (path, prev) => {
+    if (path !== prev && (path.startsWith('/instalaciones') || path.startsWith('/tecnico/instalaciones'))) {
+      load()
+    }
+  },
+)
+
+watch(
+  () => route.path,
+  (path, prev) => {
     if (path !== prev && path.startsWith('/instalaciones')) {
       load()
     }
@@ -640,7 +857,7 @@ watch(
 </script>
 
 <template>
-  <div class="page-content" data-module="app">
+  <div class="page-content" :class="{ 'tecnico-module tecnico-instalaciones': tecnicoMode }" data-module="app">
     <ModuleHeader
       :eyebrow="tecnicoMode ? 'Portal técnico' : 'Instalaciones'"
       :title="pageTitle"
@@ -650,8 +867,20 @@ watch(
         <button type="button" class="btn-secondary !text-xs" @click="router.push(tecnicoMode ? '/tecnico/inicio' : '/dashboard')">
           {{ tecnicoMode ? 'Dashboard' : 'Inicio' }}
         </button>
+        <RouterLink
+          v-if="tecnicoMode"
+          to="/tecnico/solicitar-altas"
+          class="btn-primary !text-xs !no-underline"
+        >
+          Solicitar altas
+        </RouterLink>
         <button type="button" class="btn-secondary !text-xs" :disabled="loading" @click="load">Actualizar</button>
-        <button type="button" class="btn-secondary !text-xs" @click="showFilters = !showFilters">
+        <button
+          v-if="!tecnicoMode"
+          type="button"
+          class="btn-secondary !text-xs"
+          @click="showFilters = !showFilters"
+        >
           {{ showFilters ? 'Ocultar filtros' : 'Filtros' }}
         </button>
         <button
@@ -735,7 +964,44 @@ watch(
     </template>
 
     <template v-else>
-    <div class="stat-cards">
+    <section v-if="tecnicoMode" class="tecnico-inst-panel mb-3">
+      <div class="tecnico-inst-panel__bar" />
+      <div class="tecnico-inst-panel__inner">
+        <div class="tecnico-inst-panel__top">
+          <h2 class="tecnico-inst-panel__title">Tu jornada</h2>
+          <RouterLink to="/tecnico/solicitar-altas" class="tecnico-inst-panel__link">+ Altas</RouterLink>
+        </div>
+
+        <div class="tecnico-inst-panel__highlights">
+          <button
+            v-for="item in tecnicoHighlights"
+            :key="item.key"
+            type="button"
+            class="tecnico-inst-panel__highlight"
+            :class="`tecnico-inst-panel__highlight--${item.tone}`"
+            @click="applyTecnicoHighlight(item)"
+          >
+            <span class="tecnico-inst-panel__highlight-val">{{ item.value }}</span>
+            <span class="tecnico-inst-panel__highlight-lbl">{{ item.label }}</span>
+          </button>
+        </div>
+
+        <div class="tecnico-inst-panel__chips">
+          <button
+            v-for="chip in tecnicoJornadaChips"
+            :key="chip.key"
+            type="button"
+            class="tecnico-inst-panel__chip"
+            :class="{ 'tecnico-inst-panel__chip--active': tecnicoEstadoFilter === chip.estado }"
+            @click="tecnicoEstadoFilter = chip.estado"
+          >
+            {{ chip.label }} <strong>{{ chip.value }}</strong>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <div v-if="!tecnicoMode" class="stat-cards">
       <div class="stat-card"><p class="text-lg font-bold text-gray-900">{{ stats.total }}</p><p class="text-[11px] text-gray-500">Total</p></div>
       <div class="stat-card"><p class="text-lg font-bold text-amber-600">{{ stats.pendientes }}</p><p class="text-[11px] text-gray-500">Pendientes</p></div>
       <div class="stat-card"><p class="text-lg font-bold text-primary">{{ stats.programadas }}</p><p class="text-[11px] text-gray-500">Programadas</p></div>
@@ -744,13 +1010,42 @@ watch(
       <div class="stat-card"><p class="text-lg font-bold text-gray-800">{{ stats.hoy }}</p><p class="text-[11px] text-gray-500">Hoy</p></div>
     </div>
 
-    <div v-show="showFilters" class="filters-bar">
-      <input v-model="search" type="search" class="input !py-1.5" placeholder="Buscar nombre, DNI, teléfono o código..." />
-      <select v-if="!tecnicoMode" v-model="filterTecnico" class="input !py-1.5 lg:max-w-[160px]">
+    <div
+      v-if="tecnicoMode"
+      class="tecnico-portal-search mb-2"
+    >
+      <input
+        v-model="search"
+        type="search"
+        class="input"
+        placeholder="Buscar cliente, DNI, teléfono o código…"
+      />
+      <button
+        v-if="hasTecnicoActiveFilters"
+        type="button"
+        class="btn-secondary !text-xs shrink-0"
+        @click="clearTecnicoFilters"
+      >
+        Limpiar
+      </button>
+    </div>
+
+    <div
+      v-else
+      v-show="showFilters"
+      class="filters-bar"
+    >
+      <input
+        v-model="search"
+        type="search"
+        class="input !py-1.5"
+        placeholder="Buscar nombre, DNI, teléfono o código..."
+      />
+      <select v-model="filterTecnico" class="input !py-1.5 lg:max-w-[160px]">
         <option value="">Técnico</option>
         <option v-for="t in tecnicos.filter((x) => x !== 'Sin asignar')" :key="t" :value="t">{{ t }}</option>
       </select>
-      <select v-if="!tecnicoMode" v-model="filterTecnologia" class="input !py-1.5 lg:max-w-[140px]">
+      <select v-model="filterTecnologia" class="input !py-1.5 lg:max-w-[140px]">
         <option value="">Tecnología</option>
         <option value="pppoe">PPPoE</option>
         <option value="simple_queue">SimpleQ</option>
@@ -758,7 +1053,55 @@ watch(
       <button type="button" class="btn-secondary !text-xs" @click="clearFilters">Limpiar</button>
     </div>
 
-    <div class="filters-row">
+    <div v-if="tecnicoMode" class="tecnico-inst-filters mb-3">
+      <div class="tecnico-inst-filters__row">
+        <span class="tecnico-inst-filters__label">Estado</span>
+        <div class="tecnico-inst-filters__tabs">
+          <button
+            v-for="tab in tecnicoEstadoTabs"
+            :key="tab.key"
+            type="button"
+            class="tecnico-inst-filters__tab"
+            :class="{ 'tecnico-inst-filters__tab--active': tecnicoEstadoFilter === tab.key }"
+            @click="tecnicoEstadoFilter = tab.key"
+          >
+            {{ tab.label }}
+            <span class="tecnico-inst-filters__count">{{ tecnicoTabCounts[tab.key] ?? 0 }}</span>
+          </button>
+        </div>
+      </div>
+      <div class="tecnico-inst-filters__row">
+        <span class="tecnico-inst-filters__label">Fecha</span>
+        <div class="tecnico-inst-filters__tabs">
+          <button
+            v-for="tab in tecnicoPeriodTabs"
+            :key="tab.key"
+            type="button"
+            class="tecnico-inst-filters__tab"
+            :class="{ 'tecnico-inst-filters__tab--active': tecnicoPeriodFilter === tab.key }"
+            @click="tecnicoPeriodFilter = tab.key"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+        <span class="tecnico-inst-filters__sep" />
+        <span class="tecnico-inst-filters__label">Orden</span>
+        <div class="tecnico-inst-filters__tabs">
+          <button
+            v-for="tab in tecnicoSortTabs"
+            :key="tab.key"
+            type="button"
+            class="tecnico-inst-filters__tab"
+            :class="{ 'tecnico-inst-filters__tab--active': tecnicoSort === tab.key }"
+            @click="tecnicoSort = tab.key"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="!tecnicoMode" class="filters-row">
       <button
         v-for="opt in periodOptions"
         :key="opt.value"
@@ -778,13 +1121,22 @@ watch(
       </template>
     </div>
 
-    <div class="card-table">
-      <div class="toolbar-go toolbar-go--in-card flex-col sm:flex-row sm:items-center sm:justify-between">
+    <div :class="tecnicoMode ? 'section-card tecnico-altas-panel' : 'card-table'">
+      <div
+        class="toolbar-go toolbar-go--in-card flex-col sm:flex-row sm:items-center sm:justify-between"
+        :class="{ 'tecnico-altas-panel__head': tecnicoMode }"
+      >
         <div>
-          <h2 class="text-sm font-bold text-slate-800">Lista de instalaciones</h2>
-          <p class="text-[11px] text-slate-500 mt-0.5">Bandeja operativa de pre-instalación · validación y programación.</p>
+          <h2 class="text-sm font-bold text-slate-800">
+            {{ tecnicoMode ? 'Mis instalaciones' : 'Lista de instalaciones' }}
+          </h2>
+          <p class="text-[11px] text-slate-500 mt-0.5">
+            {{ tecnicoMode
+              ? `${filteredRows.length} instalación(es) asignadas a ti`
+              : 'Bandeja operativa de pre-instalación · validación y programación.' }}
+          </p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">
+        <div v-if="!tecnicoMode" class="flex flex-wrap items-center gap-2 sm:justify-end shrink-0">
           <span
             :class="[
               'text-[11px] font-medium',
@@ -806,8 +1158,33 @@ watch(
       <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando...</div>
 
       <div v-else-if="!filteredRows.length" class="text-center py-8">
-        <p class="text-gray-500 text-sm">No hay instalaciones para mostrar.</p>
-        <button type="button" class="btn-primary !py-2 !px-4 !text-sm mt-3" @click="router.push('/clientes/registrar')">Registrar pre-alta</button>
+        <p class="text-gray-500 text-sm">
+          {{ tecnicoMode && hasTecnicoActiveFilters
+            ? 'Ninguna instalación coincide con los filtros.'
+            : 'No hay instalaciones para mostrar.' }}
+        </p>
+        <button
+          v-if="tecnicoMode && hasTecnicoActiveFilters"
+          type="button"
+          class="btn-secondary !py-2 !px-4 !text-sm mt-3"
+          @click="clearTecnicoFilters"
+        >
+          Ver todas
+        </button>
+        <button v-else-if="!tecnicoMode" type="button" class="btn-primary !py-2 !px-4 !text-sm mt-3" @click="router.push('/clientes/registrar')">Registrar pre-alta</button>
+      </div>
+
+      <div v-else-if="tecnicoMode" class="tecnico-alta-cards">
+        <TecnicoAltaCard
+          v-for="card in tecnicoCardRows"
+          :key="card.client_id"
+          :row="card"
+          :variant="card._variant"
+          :action-label="card._actionLabel"
+          :show-action="card._showAction"
+          :action-secondary="displayEstado(filteredRows.find((r) => r.id === card.client_id)) !== 'Pendiente'"
+          @action="onTecnicoCardAction"
+        />
       </div>
 
       <div v-else class="overflow-x-auto">
@@ -1311,5 +1688,214 @@ watch(
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0.375rem;
+}
+
+.tecnico-altas-panel {
+  padding: 0.625rem;
+}
+
+.tecnico-altas-panel__head {
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--go-border, #e5e7eb);
+}
+
+.tecnico-inst-panel {
+  position: relative;
+  border-radius: var(--go-radius-md, 0.5rem);
+  border: 1px solid var(--go-border, #e5e7eb);
+  background: var(--go-surface, #fff);
+  overflow: hidden;
+}
+
+.tecnico-inst-panel__bar {
+  height: 3px;
+  background: linear-gradient(90deg, #3b82f6, #6366f1);
+}
+
+.tecnico-inst-panel__inner {
+  padding: 0.625rem 0.75rem;
+}
+
+.tecnico-inst-panel__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.tecnico-inst-panel__title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--go-text, #111827);
+}
+
+.tecnico-inst-panel__link {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--go-primary, #2563eb);
+  text-decoration: none;
+}
+
+.tecnico-inst-panel__highlights {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+}
+
+.tecnico-inst-panel__highlight {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.375rem 0.25rem;
+  border: 1px solid var(--go-border, #e5e7eb);
+  border-radius: var(--go-radius-sm, 0.375rem);
+  background: var(--go-surface-soft, #f8fafc);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.tecnico-inst-panel__highlight:hover {
+  border-color: #cbd5e1;
+  background: #fff;
+}
+
+.tecnico-inst-panel__highlight-val {
+  font-size: 1.125rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.tecnico-inst-panel__highlight-lbl {
+  font-size: 0.625rem;
+  font-weight: 600;
+  color: var(--go-text-muted, #6b7280);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.tecnico-inst-panel__highlight--blue .tecnico-inst-panel__highlight-val { color: #2563eb; }
+.tecnico-inst-panel__highlight--indigo .tecnico-inst-panel__highlight-val { color: #4f46e5; }
+.tecnico-inst-panel__highlight--green .tecnico-inst-panel__highlight-val { color: #16a34a; }
+
+.tecnico-inst-panel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.tecnico-inst-panel__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--go-border, #e5e7eb);
+  border-radius: 9999px;
+  background: #fff;
+  font-size: 0.6875rem;
+  color: var(--go-text-muted, #6b7280);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.tecnico-inst-panel__chip strong {
+  font-weight: 700;
+  color: var(--go-text, #111827);
+}
+
+.tecnico-inst-panel__chip:hover {
+  border-color: #cbd5e1;
+}
+
+.tecnico-inst-panel__chip--active {
+  border-color: var(--go-primary, #2563eb);
+  background: #eff6ff;
+  color: var(--go-primary, #2563eb);
+}
+
+.tecnico-inst-panel__chip--active strong {
+  color: var(--go-primary, #2563eb);
+}
+
+.tecnico-inst-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.tecnico-inst-filters__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.tecnico-inst-filters__label {
+  font-size: 0.625rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--go-text-muted, #6b7280);
+  min-width: 2.5rem;
+}
+
+.tecnico-inst-filters__sep {
+  width: 1px;
+  height: 1rem;
+  background: var(--go-border, #e5e7eb);
+  margin: 0 0.25rem;
+}
+
+.tecnico-inst-filters__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  flex: 1;
+}
+
+.tecnico-inst-filters__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--go-border, #e5e7eb);
+  border-radius: 9999px;
+  background: #fff;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--go-text-muted, #6b7280);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.tecnico-inst-filters__tab:hover {
+  border-color: #cbd5e1;
+}
+
+.tecnico-inst-filters__tab--active {
+  border-color: var(--go-primary, #2563eb);
+  background: var(--go-primary, #2563eb);
+  color: #fff;
+}
+
+.tecnico-inst-filters__count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1rem;
+  height: 1rem;
+  padding: 0 0.25rem;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.08);
+  font-size: 0.5625rem;
+  font-weight: 700;
+}
+
+.tecnico-inst-filters__tab--active .tecnico-inst-filters__count {
+  background: rgba(255, 255, 255, 0.25);
 }
 </style>

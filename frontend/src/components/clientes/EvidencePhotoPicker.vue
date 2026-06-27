@@ -1,5 +1,6 @@
 <script setup>
-import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
+import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
+import ImageLightboxModal from '@/components/ui/ImageLightboxModal.vue'
 import { validateImageFile, formatFileSize } from '@/services/clientEvidence'
 
 const props = defineProps({
@@ -10,6 +11,11 @@ const props = defineProps({
   gdAvailable: { type: Boolean, default: true },
   compact: { type: Boolean, default: false },
   stacked: { type: Boolean, default: false },
+  uploadOnly: { type: Boolean, default: false },
+  uploadLabel: { type: String, default: 'Subir foto' },
+  previewModal: { type: Boolean, default: false },
+  existingImageUrl: { type: String, default: '' },
+  existingImageLabel: { type: String, default: 'Foto guardada' },
 })
 
 const emit = defineEmits(['update:modelValue', 'error'])
@@ -19,6 +25,15 @@ const cameraInput = ref(null)
 const galleryInput = ref(null)
 const previewUrl = ref('')
 const localError = ref('')
+const lightboxOpen = ref(false)
+
+const hasImage = computed(() => Boolean(props.modelValue || props.existingImageUrl))
+const previewSrc = computed(() => previewUrl.value || props.existingImageUrl || '')
+const statusLabel = computed(() => {
+  if (props.modelValue) return 'Nueva foto lista'
+  if (props.existingImageUrl) return props.existingImageLabel
+  return ''
+})
 
 function revokePreview() {
   if (previewUrl.value) {
@@ -83,6 +98,11 @@ function removePhoto() {
   if (galleryInput.value) galleryInput.value.value = ''
 }
 
+function openPreview() {
+  if (!previewSrc.value) return
+  lightboxOpen.value = true
+}
+
 watch(() => props.modelValue, syncPreviewFromModel, { immediate: true })
 
 onBeforeUnmount(revokePreview)
@@ -95,6 +115,7 @@ onBeforeUnmount(revokePreview)
     :class="{
       'evidence-photo-picker--compact': compact,
       'evidence-photo-picker--stacked': stacked,
+      'evidence-photo-picker--modal-preview': previewModal,
     }"
   >
     <input
@@ -121,25 +142,61 @@ onBeforeUnmount(revokePreview)
       @change="onFileChange"
     />
 
-    <template v-if="!modelValue">
+    <template v-if="!hasImage">
       <div
         class="evidence-photo-picker__drop"
         :class="{ 'opacity-60 pointer-events-none': disabled }"
       >
-        <span :class="compact ? 'text-xs text-gray-600' : 'text-sm text-gray-600'">
-          Agregue la evidencia fotográfica
-        </span>
-        <span v-if="!compact" class="text-[11px] text-gray-400 mt-1">Máx. 8 MB · Se guardará optimizada.</span>
-        <div class="evidence-photo-picker__pick-actions">
-          <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openCamera">
-            Tomar foto
+        <template v-if="uploadOnly">
+          <button
+            type="button"
+            class="btn-secondary evidence-photo-picker__pick-btn evidence-photo-picker__pick-btn--solo"
+            :disabled="disabled"
+            @click="openGallery"
+          >
+            {{ uploadLabel }}
           </button>
-          <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openGallery">
-            Elegir de galería
+        </template>
+        <template v-else>
+          <span :class="compact ? 'text-xs text-gray-600' : 'text-sm text-gray-600'">
+            Agregue la evidencia fotográfica
+          </span>
+          <span v-if="!compact" class="text-[11px] text-gray-400 mt-1">Máx. 8 MB · Se guardará optimizada.</span>
+          <div class="evidence-photo-picker__pick-actions">
+            <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openCamera">
+              Tomar foto
+            </button>
+            <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openGallery">
+              Elegir de galería
+            </button>
+          </div>
+        </template>
+      </div>
+      <p v-if="!compact && !uploadOnly" class="text-[11px] text-gray-400 mt-1">No se seleccionó ninguna imagen</p>
+    </template>
+
+    <template v-else-if="previewModal">
+      <div class="evidence-photo-picker__compact-row">
+        <span class="evidence-photo-picker__status">{{ statusLabel }}</span>
+        <div class="evidence-photo-picker__compact-actions">
+          <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled" @click="openPreview">
+            Ver foto
+          </button>
+          <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled" @click="openGallery">
+            {{ modelValue ? 'Cambiar' : 'Subir otra' }}
+          </button>
+          <button
+            v-if="modelValue"
+            type="button"
+            class="evidence-photo-picker__mini-btn evidence-photo-picker__mini-btn--muted"
+            :disabled="disabled"
+            @click="removePhoto"
+          >
+            Quitar
           </button>
         </div>
       </div>
-      <p v-if="!compact" class="text-[11px] text-gray-400 mt-1">No se seleccionó ninguna imagen</p>
+      <p v-if="modelValue" class="evidence-photo-picker__meta-line">{{ modelValue.name }} · {{ formatFileSize(modelValue.size) }}</p>
     </template>
 
     <template v-else>
@@ -170,6 +227,13 @@ onBeforeUnmount(revokePreview)
     >
       Evidencias fotográficas requieren GD/Imagick para optimizar imágenes.
     </p>
+
+    <ImageLightboxModal
+      :open="lightboxOpen"
+      :src="previewSrc"
+      :title="statusLabel || 'Vista previa'"
+      @close="lightboxOpen = false"
+    />
   </div>
 </template>
 
@@ -213,6 +277,63 @@ onBeforeUnmount(revokePreview)
   justify-content: center;
   font-size: 12px !important;
   padding: 8px 10px !important;
+}
+
+.evidence-photo-picker__pick-btn--solo {
+  flex: 1 1 100%;
+  width: 100%;
+  margin-top: 0;
+}
+
+.evidence-photo-picker__compact-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.5rem;
+  background: #f8fafc;
+}
+
+.evidence-photo-picker__status {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: #15803d;
+}
+
+.evidence-photo-picker__compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.evidence-photo-picker__mini-btn {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid #c7d2fe;
+  border-radius: 9999px;
+  background: #fff;
+  color: #4338ca;
+  font-size: 0.625rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.evidence-photo-picker__mini-btn--muted {
+  border-color: #e5e7eb;
+  color: #6b7280;
+}
+
+.evidence-photo-picker__mini-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.evidence-photo-picker__meta-line {
+  margin: 0.25rem 0 0;
+  font-size: 0.625rem;
+  color: #6b7280;
 }
 
 .evidence-photo-picker__preview {
@@ -260,7 +381,8 @@ onBeforeUnmount(revokePreview)
 }
 
 .evidence-photo-picker--compact .evidence-photo-picker__drop {
-  padding: 8px;
+  padding: 6px;
+  border-style: solid;
 }
 
 .evidence-photo-picker--compact .evidence-photo-picker__thumb {

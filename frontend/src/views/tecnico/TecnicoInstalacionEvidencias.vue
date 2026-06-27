@@ -2,11 +2,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import ModuleHeader from '@/components/ui/ModuleHeader.vue'
+import TecnicoInstalacionFaseNav from '@/components/tecnico/TecnicoInstalacionFaseNav.vue'
 import InitialEvidenceCard from '@/components/clientes/InitialEvidenceCard.vue'
 import LocationMapModal from '@/components/ui/LocationMapModal.vue'
 import installationsApi from '@/services/installations'
 import clientEvidenceApi, { validateImageFile } from '@/services/clientEvidence'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
+import { extractApiMessage } from '@/composables/useGoToast'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,16 +23,21 @@ const gdAvailable = ref(true)
 
 const fachadaFile = ref(null)
 const ctoFile = ref(null)
+const savedFachadaUrl = ref('')
+const savedCtoUrl = ref('')
 const mapOpen = ref(false)
 const lat = ref('')
 const lng = ref('')
+const ubicacionConfirmada = ref(false)
+
+const clientLabel = computed(() => client.value?.codigo || client.value?.documento || '')
 
 const checks = computed(() => evidenciasStatus.value?.checks ?? {})
+const hasCoords = computed(() => Boolean(lat.value && lng.value))
 const canContinue = computed(() => {
   const fachadaOk = checks.value.fachada?.ok || Boolean(fachadaFile.value)
   const ctoOk = checks.value.cto?.ok || Boolean(ctoFile.value)
-  const gpsOk = checks.value.gps?.ok || (lat.value && lng.value)
-  return fachadaOk && ctoOk && gpsOk
+  return fachadaOk && ctoOk && hasCoords.value && ubicacionConfirmada.value
 })
 
 async function loadCapabilities() {
@@ -42,9 +49,25 @@ async function loadCapabilities() {
   }
 }
 
+async function loadSavedEvidence() {
+  try {
+    const { data } = await clientEvidenceApi.list(clientId.value)
+    const items = Array.isArray(data?.data) ? data.data : []
+    const latestByType = (type) => items.find((item) => item.type === type) ?? null
+    const fachada = latestByType('INSTALACION_FACHADA')
+    const cto = latestByType('INSTALACION_CTO')
+    savedFachadaUrl.value = fachada?.thumbnail_url || fachada?.file_url || ''
+    savedCtoUrl.value = cto?.thumbnail_url || cto?.file_url || ''
+  } catch {
+    savedFachadaUrl.value = ''
+    savedCtoUrl.value = ''
+  }
+}
+
 async function load() {
   loading.value = true
   error.value = ''
+  ubicacionConfirmada.value = false
   try {
     const [clientRes, statusRes] = await Promise.all([
       installationsApi.show(clientId.value),
@@ -66,10 +89,7 @@ async function load() {
         ?? '',
     )
 
-    if (statusRes.data.data?.ready_for_onu && statusRes.data.data?.marked_complete) {
-      const { data: faseRes } = await tecnicoInstalacion.fase(clientId.value)
-      router.replace(faseRes.data?.path ?? `/tecnico/instalaciones/${clientId.value}/atender`)
-    }
+    await loadSavedEvidence()
   } catch (e) {
     error.value = e.response?.data?.message ?? 'No se pudo cargar la instalación.'
   } finally {
@@ -77,7 +97,17 @@ async function load() {
   }
 }
 
-async function uploadIfNeeded(type, file) {
+function humanizeUploadError(e, label) {
+  const raw = extractApiMessage(e, '')
+  const lower = raw.toLowerCase()
+  if (lower.includes('failed to upload')) {
+    return `No se pudo subir ${label}. La foto puede ser muy pesada (máx. 8 MB) o el formato no es válido (JPG, PNG o WebP).`
+  }
+  if (raw) return raw
+  return `No se pudo subir ${label}.`
+}
+
+async function uploadIfNeeded(type, file, label) {
   if (!file) return
 
   const err = validateImageFile(file)
@@ -87,30 +117,48 @@ async function uploadIfNeeded(type, file) {
   formData.append('image', file)
   formData.append('type', type)
   formData.append('origin', 'INSTALACION')
-  await clientEvidenceApi.upload(clientId.value, formData)
+  try {
+    await clientEvidenceApi.upload(clientId.value, formData)
+  } catch (e) {
+    throw new Error(humanizeUploadError(e, label))
+  }
 }
 
 function openMap() {
   mapOpen.value = true
 }
 
+function confirmarUbicacion() {
+  if (!hasCoords.value) {
+    error.value = 'Sin coordenadas. Use Ajustar en el mapa.'
+    return
+  }
+  ubicacionConfirmada.value = true
+  error.value = ''
+}
+
 function onMapConfirm(coords) {
   lat.value = coords.lat
   lng.value = coords.lng
+  ubicacionConfirmada.value = false
   mapOpen.value = false
 }
 
 async function continuar() {
   if (!canContinue.value) {
-    error.value = 'Complete fachada, caja/CTO y ubicación GPS.'
+    if (!ubicacionConfirmada.value) {
+      error.value = 'Confirme la ubicación para continuar.'
+    } else {
+      error.value = 'Complete fachada, CTO y ubicación.'
+    }
     return
   }
 
   saving.value = true
   error.value = ''
   try {
-    await uploadIfNeeded('INSTALACION_FACHADA', fachadaFile.value)
-    await uploadIfNeeded('INSTALACION_CTO', ctoFile.value)
+    await uploadIfNeeded('INSTALACION_FACHADA', fachadaFile.value, 'la foto de fachada')
+    await uploadIfNeeded('INSTALACION_CTO', ctoFile.value, 'la foto de CTO')
 
     await tecnicoInstalacion.completarEvidencias(clientId.value, {
       latitud: parseFloat(lat.value),
@@ -119,7 +167,7 @@ async function continuar() {
 
     router.push(`/tecnico/instalaciones/${clientId.value}/atender`)
   } catch (e) {
-    error.value = e.response?.data?.message ?? e.message ?? 'No se pudieron guardar las evidencias.'
+    error.value = e.message ?? extractApiMessage(e, 'No se pudieron guardar las evidencias.')
   } finally {
     saving.value = false
   }
@@ -132,84 +180,116 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="page-content max-w-lg mx-auto pb-24" data-module="app">
-    <nav class="text-[11px] text-gray-400 mb-2">
-      <button type="button" class="hover:text-primary" @click="router.push('/tecnico/inicio')">Portal técnico</button>
-      <span class="mx-1">/</span>
-      <button type="button" class="hover:text-primary" @click="router.push('/tecnico/instalaciones')">Mis instalaciones</button>
-      <span class="mx-1">/</span>
-      <span class="text-gray-600">Evidencias</span>
-    </nav>
-
+  <div class="page-content tecnico-instalacion-fase" data-module="app">
     <ModuleHeader
       v-if="client"
-      eyebrow="Portal técnico"
-      :title="`Evidencias — ${client.codigo || client.documento}`"
-      subtitle="Registre fachada, caja/CTO y ubicación GPS antes de escanear la ONU."
+      eyebrow="Portal técnico · Fase 1"
+      :title="`Evidencias — ${clientLabel}`"
+      subtitle="Fotos de campo y ubicación GPS."
     >
       <template #actions>
         <button type="button" class="btn-secondary !text-xs" @click="router.push('/tecnico/instalaciones')">Volver</button>
       </template>
     </ModuleHeader>
 
-    <div v-if="error" class="alert-error mb-3">{{ error }}</div>
-    <div v-if="loading" class="text-center py-12 text-gray-400 text-sm">Cargando…</div>
+    <TecnicoInstalacionFaseNav v-if="client" :client-id="clientId" :current="1" />
+
+    <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando…</div>
 
     <template v-else-if="client">
-      <section class="card-compact mb-4">
-        <h2 class="text-lg font-semibold text-gray-900">{{ client.nombre_razon_social }}</h2>
-        <p class="text-sm text-gray-600 mt-1">{{ client.direccion }}</p>
-      </section>
-
-      <section class="card-compact mb-4 space-y-4">
-        <div>
-          <p class="text-sm font-medium text-gray-900 mb-1">1. Foto fachada</p>
-          <p v-if="checks.fachada?.ok" class="text-xs text-green-700 mb-2">✓ Ya registrada</p>
-          <InitialEvidenceCard
-            v-else
-            title="Fachada del domicilio"
-            help-text="Tome una foto clara de la fachada donde se instaló el servicio."
-            v-model="fachadaFile"
-            input-id="evidencia-fachada"
-            :gd-available="gdAvailable"
-            compact
-          />
-        </div>
-
-        <div>
-          <p class="text-sm font-medium text-gray-900 mb-1">2. Foto caja / CTO</p>
-          <p v-if="checks.cto?.ok" class="text-xs text-green-700 mb-2">✓ Ya registrada</p>
-          <InitialEvidenceCard
-            v-else
-            title="Poste o caja terminal"
-            help-text="Fotografía del punto de conexión en la red (CTO o caja)."
-            v-model="ctoFile"
-            input-id="evidencia-cto"
-            :gd-available="gdAvailable"
-            compact
-          />
-        </div>
-
-        <div>
-          <p class="text-sm font-medium text-gray-900 mb-1">3. Ubicación GPS</p>
-          <p class="text-xs text-gray-500 mb-2">Marque el punto exacto del domicilio en el mapa.</p>
-          <div class="flex flex-wrap items-center gap-2 text-xs text-gray-600 mb-2">
-            <span v-if="lat && lng">Lat {{ lat }}, Lng {{ lng }}</span>
-            <span v-else class="text-amber-700">Sin coordenadas</span>
+      <section class="inst-fase-panel">
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <div class="inst-fase-block">
+            <div class="inst-fase-block__head">
+              <span class="inst-fase-block__icon" aria-hidden="true">📷</span>
+              <div>
+                <h2 class="inst-fase-block__title">Foto fachada</h2>
+                <p class="inst-fase-block__desc">Fachada del domicilio.</p>
+              </div>
+              <span v-if="checks.fachada?.ok" class="inst-fase-block__head-meta">✓</span>
+            </div>
+            <InitialEvidenceCard
+              title="Fachada"
+              v-model="fachadaFile"
+              input-id="evidencia-fachada"
+              :gd-available="gdAvailable"
+              :existing-image-url="savedFachadaUrl"
+              existing-image-label="Foto guardada"
+              compact
+              upload-only
+              preview-modal
+              hide-title
+            />
           </div>
-          <button type="button" class="btn-secondary !text-xs" @click="openMap">
-            {{ lat && lng ? 'Ajustar ubicación' : 'Marcar en mapa' }}
-          </button>
+
+          <div class="inst-fase-block">
+            <div class="inst-fase-block__head">
+              <span class="inst-fase-block__icon inst-fase-block__icon--green" aria-hidden="true">📦</span>
+              <div>
+                <h2 class="inst-fase-block__title">Foto caja / CTO</h2>
+                <p class="inst-fase-block__desc">Punto de conexión en red.</p>
+              </div>
+              <span v-if="checks.cto?.ok" class="inst-fase-block__head-meta">✓</span>
+            </div>
+            <InitialEvidenceCard
+              title="CTO"
+              v-model="ctoFile"
+              input-id="evidencia-cto"
+              :gd-available="gdAvailable"
+              :existing-image-url="savedCtoUrl"
+              existing-image-label="Foto guardada"
+              compact
+              upload-only
+              preview-modal
+              hide-title
+            />
+          </div>
+
+          <div class="inst-fase-block">
+            <div class="inst-fase-block__head">
+              <span class="inst-fase-block__icon inst-fase-block__icon--amber" aria-hidden="true">📍</span>
+              <div>
+                <h2 class="inst-fase-block__title">Ubicación GPS</h2>
+                <p class="inst-fase-block__desc">Confirme que el punto es correcto.</p>
+              </div>
+              <span v-if="ubicacionConfirmada" class="inst-fase-block__head-meta">✓</span>
+            </div>
+
+            <span
+              class="inst-fase-gps-coords"
+              :class="{ 'inst-fase-gps-coords--warn': !hasCoords }"
+            >
+              {{ hasCoords ? `${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}` : 'Sin coordenadas' }}
+            </span>
+
+            <div class="inst-fase-gps-actions">
+              <button
+                type="button"
+                class="btn-primary !text-xs flex-1"
+                :class="{ 'opacity-60': ubicacionConfirmada }"
+                :disabled="!hasCoords || ubicacionConfirmada"
+                @click="confirmarUbicacion"
+              >
+                {{ ubicacionConfirmada ? 'Confirmada' : 'Confirmar ubicación' }}
+              </button>
+              <button type="button" class="btn-secondary !text-xs shrink-0" @click="openMap">
+                Ajustar
+              </button>
+            </div>
+          </div>
+
+          <p v-if="error" class="inst-fase-alert inst-fase-alert--error">{{ error }}</p>
         </div>
       </section>
 
       <button
         type="button"
-        class="btn-primary w-full !py-3 !text-sm font-semibold"
+        class="inst-fase-cta"
         :disabled="saving || !canContinue"
         @click="continuar"
       >
-        {{ saving ? 'Guardando…' : 'Continuar a escaneo ONU' }}
+        {{ saving ? 'Guardando…' : 'Continuar a fase 2' }}
       </button>
     </template>
 
