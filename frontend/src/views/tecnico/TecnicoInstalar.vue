@@ -6,6 +6,11 @@ import TecnicoInstalacionFaseNav from '@/components/tecnico/TecnicoInstalacionFa
 import installationsApi from '@/services/installations'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import { OnuBarcodeScanner, isLikelyOnuSerial } from '@/lib/onuBarcodeScanner'
+import {
+  isTransientNetworkError,
+  pollUntil,
+  verifyPreinstalacionReady,
+} from '@/composables/useTecnicoInstallRecovery'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,6 +26,8 @@ const manualSn = ref('')
 const preview = ref(null)
 const previewLoading = ref(false)
 const preinstalling = ref(false)
+const verifyPending = ref(false)
+const verifying = ref(false)
 
 const scannerActive = ref(false)
 const scannerStarting = ref(false)
@@ -190,6 +197,36 @@ async function redirectToPhaseIfReady() {
   return false
 }
 
+async function recoverPreinstalacion() {
+  const check = async () => {
+    const result = await verifyPreinstalacionReady(clientId.value)
+    return result.ready ? result : null
+  }
+
+  const recovered = await pollUntil(check, { attempts: 3, delayMs: 2000 })
+  if (!recovered) return false
+
+  await stopScanner()
+  const path = recovered.payload?.path ?? `/tecnico/instalaciones/${clientId.value}/instalar`
+  await router.push(path)
+  return true
+}
+
+async function verifyPreinstalacionStatus() {
+  if (verifying.value) return
+  verifying.value = true
+  previewError.value = ''
+
+  try {
+    if (await recoverPreinstalacion()) return
+    if (await redirectToPhaseIfReady()) return
+    previewError.value = 'Aún no se detecta la ONU registrada. Revise señal e intente preinstalar de nuevo.'
+  } finally {
+    verifying.value = false
+    verifyPending.value = false
+  }
+}
+
 async function preinstalar() {
   if (!preview.value?.found || !preview.value?.normalized_sn || preinstalling.value) return
 
@@ -208,11 +245,13 @@ async function preinstalar() {
 
     await router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
   } catch (e) {
+    if (await recoverPreinstalacion()) return
     if (await redirectToPhaseIfReady()) return
 
-    const isTimeout = e.code === 'ECONNABORTED' || String(e.message ?? '').includes('timeout')
+    const isTimeout = isTransientNetworkError(e)
+    verifyPending.value = isTimeout
     previewError.value = isTimeout
-      ? 'La operación tardó más de lo esperado. Si la ONU ya está en SmartOLT, recargue o continúe a fase 3.'
+      ? 'La conexión se interrumpió. Si la ONU ya está en SmartOLT, pulse «Verificar estado».'
       : (e.response?.data?.message ?? 'No se pudo preinstalar la ONU en SmartOLT.')
   } finally {
     preinstalling.value = false
@@ -336,6 +375,15 @@ onBeforeUnmount(stopScanner)
 
       <template v-else-if="!isCompleted">
         <p v-if="previewError" class="inst-fase-alert inst-fase-alert--error mb-2">{{ previewError }}</p>
+        <button
+          v-if="verifyPending"
+          type="button"
+          class="inst-fase-cta !mt-0 !mb-2 !py-2"
+          :disabled="verifying"
+          @click="verifyPreinstalacionStatus"
+        >
+          {{ verifying ? 'Verificando…' : 'Verificar estado' }}
+        </button>
 
         <section v-if="preview?.found" class="inst-fase-panel">
           <div class="inst-fase-panel__bar" />

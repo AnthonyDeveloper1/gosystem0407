@@ -1,35 +1,37 @@
-export const DISPONIBILIDAD_OPCIONES = [
+export const MOTIVO_ATENCION_OPCIONES = [
   {
-    key: 'ahora',
+    key: 'tiempo_libre',
     label: 'Tiempo libre',
-    hint: 'Puedo atender ahora',
-    motivo: 'Disponibilidad: tiempo libre, puedo atender ahora.',
+    hint: 'Tengo disponibilidad para atender',
+    motivo: 'Motivo: tiempo libre, puedo atender esta instalación.',
   },
   {
-    key: 'manana',
-    label: 'Mañana',
-    hint: 'Turno mañana',
-    motivo: 'Disponibilidad: puedo en turno mañana.',
+    key: 'cerca_ubicacion',
+    label: 'Cerca de la ubicación',
+    hint: 'Estoy cerca del domicilio',
+    motivo: 'Motivo: estoy cerca de la ubicación del cliente.',
   },
   {
-    key: 'tarde',
-    label: 'Tarde',
-    hint: 'Turno tarde',
-    motivo: 'Disponibilidad: puedo en turno tarde.',
-  },
-  {
-    key: 'coordinar',
-    label: 'Coordinar',
-    hint: 'Otro horario con oficina',
-    motivo: 'Disponibilidad: coordinar otro horario con oficina.',
+    key: 'en_zona',
+    label: 'En la misma zona',
+    hint: 'Ya trabajo en el sector',
+    motivo: 'Motivo: ya me encuentro en la misma zona.',
   },
 ]
 
-export function buildMotivoFromDisponibilidad(key, nota = '') {
-  const opt = DISPONIBILIDAD_OPCIONES.find((o) => o.key === key)
+/** @deprecated use MOTIVO_ATENCION_OPCIONES */
+export const DISPONIBILIDAD_OPCIONES = MOTIVO_ATENCION_OPCIONES
+
+export function buildMotivoAtencion(key, nota = '') {
+  const opt = MOTIVO_ATENCION_OPCIONES.find((o) => o.key === key)
   if (!opt) return ''
   const extra = nota.trim() ? ` Nota: ${nota.trim()}` : ''
   return `${opt.motivo}${extra}`
+}
+
+/** @deprecated use buildMotivoAtencion */
+export function buildMotivoFromDisponibilidad(key, nota = '') {
+  return buildMotivoAtencion(key, nota)
 }
 
 export function rowEstadoLabel(row, fallback = 'Asignada') {

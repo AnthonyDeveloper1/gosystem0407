@@ -9,6 +9,11 @@ import installationsApi from '@/services/installations'
 import clientEvidenceApi, { validateImageFile } from '@/services/clientEvidence'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import { extractApiMessage } from '@/composables/useGoToast'
+import {
+  isTransientNetworkError,
+  pollUntil,
+  verifyEvidenciasReady,
+} from '@/composables/useTecnicoInstallRecovery'
 
 const route = useRoute()
 const router = useRouter()
@@ -130,7 +135,7 @@ function openMap() {
 
 function confirmarUbicacion() {
   if (!hasCoords.value) {
-    error.value = 'Sin coordenadas. Use Ajustar en el mapa.'
+    error.value = 'Sin coordenadas. Use Editar mapa.'
     return
   }
   ubicacionConfirmada.value = true
@@ -167,6 +172,15 @@ async function continuar() {
 
     router.push(`/tecnico/instalaciones/${clientId.value}/atender`)
   } catch (e) {
+    const ready = isTransientNetworkError(e)
+      ? await pollUntil(() => verifyEvidenciasReady(clientId.value))
+      : await verifyEvidenciasReady(clientId.value)
+
+    if (ready) {
+      router.push(`/tecnico/instalaciones/${clientId.value}/atender`)
+      return
+    }
+
     error.value = e.message ?? extractApiMessage(e, 'No se pudieron guardar las evidencias.')
   } finally {
     saving.value = false
@@ -274,7 +288,7 @@ onMounted(async () => {
                 {{ ubicacionConfirmada ? 'Confirmada' : 'Confirmar ubicación' }}
               </button>
               <button type="button" class="btn-secondary !text-xs shrink-0" @click="openMap">
-                Ajustar
+                Editar mapa
               </button>
             </div>
           </div>

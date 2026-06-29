@@ -9,23 +9,40 @@ defineProps({
   disabled: { type: Boolean, default: false },
   gdAvailable: { type: Boolean, default: true },
   compact: { type: Boolean, default: false },
+  uploadOnly: { type: Boolean, default: false },
+  hideTitle: { type: Boolean, default: false },
+  previewModal: { type: Boolean, default: false },
+  existingImageUrl: { type: String, default: '' },
+  existingImageLabel: { type: String, default: 'Foto guardada' },
+  uploadLabel: { type: String, default: 'Subir foto' },
 })
 
 defineEmits(['update:modelValue'])
 </script>
 
 <template>
-  <div class="initial-evidence-card" :class="{ 'initial-evidence-card--compact': compact }">
-    <h4 class="initial-evidence-card__title">{{ title }}</h4>
-    <p v-if="helpText" class="initial-evidence-card__help">{{ helpText }}</p>
+  <div
+    class="initial-evidence-card"
+    :class="{
+      'initial-evidence-card--compact': compact,
+      'initial-evidence-card--minimal': hideTitle,
+    }"
+  >
+    <h4 v-if="!hideTitle" class="initial-evidence-card__title">{{ title }}</h4>
+    <p v-if="helpText && !hideTitle" class="initial-evidence-card__help">{{ helpText }}</p>
     <EvidencePhotoPicker
       :model-value="modelValue"
       :input-id="inputId"
       :disabled="disabled"
-      :show-gd-hint="!compact"
+      :show-gd-hint="!compact && !hideTitle"
       :gd-available="gdAvailable"
       :compact="compact"
-      stacked
+      :upload-only="uploadOnly"
+      :preview-modal="previewModal"
+      :existing-image-url="existingImageUrl"
+      :existing-image-label="existingImageLabel"
+      :upload-label="uploadLabel"
+      :stacked="!previewModal"
       @update:model-value="$emit('update:modelValue', $event)"
     />
   </div>
@@ -39,6 +56,12 @@ defineEmits(['update:modelValue'])
   padding: 12px 14px;
   min-width: 0;
   overflow: hidden;
+}
+
+.initial-evidence-card--minimal {
+  border: none;
+  background: transparent;
+  padding: 0;
 }
 
 .initial-evidence-card__title {
@@ -60,6 +83,10 @@ defineEmits(['update:modelValue'])
 
 .initial-evidence-card--compact {
   padding: 8px 10px;
+}
+
+.initial-evidence-card--compact.initial-evidence-card--minimal {
+  padding: 0;
 }
 
 .initial-evidence-card--compact .initial-evidence-card__title {

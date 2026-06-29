@@ -231,7 +231,12 @@ class SmartoltPortalService
         $urlCalled = $this->smartoltService->buildApiUrl((string) $baseUrl, self::AUTHORIZE_PATH);
 
         try {
-            $response = $this->smartoltService->requestForm('POST', self::AUTHORIZE_PATH, $body);
+            $response = $this->smartoltService->requestForm(
+                'POST',
+                self::AUTHORIZE_PATH,
+                $body,
+                timeoutSeconds: SmartoltService::AUTHORIZE_TIMEOUT_SECONDS,
+            );
             $smartoltBody = $response['body'];
             $smartoltMessage = $this->extractSmartoltMessage($smartoltBody);
             $diagnostics = [
@@ -248,24 +253,17 @@ class SmartoltPortalService
             ];
 
             if (! $response['ok'] || $this->responseIndicatesSmartoltFailure($smartoltBody)) {
-                $stillPending = $this->findPendingOnuBySn($sn, true) !== null;
-                if (! $stillPending && $this->findConfiguredOnuBySn($sn, true) !== null) {
-                    Cache::forget(self::CACHE_PENDING);
+                $recovered = $this->recoverAuthorizedOnuAfterError(
+                    $sn,
+                    $presetId,
+                    $preset,
+                    $smartoltMessage ?? "SmartOLT rechazó la autorización (HTTP {$response['status']}).",
+                );
+                if ($recovered !== null) {
+                    $recovered['data']['diagnostics'] = $diagnostics;
+                    $recovered['data']['smartolt_response'] = $this->summarizeAuthorizeResponse($smartoltBody, $response['raw_body']);
 
-                    Log::info('SmartOLT authorize ONU recovered from configured check', ['sn' => $sn]);
-
-                    return [
-                        'success' => true,
-                        'message' => 'ONU autorizada en SmartOLT. Estado verificado tras respuesta ambigua.',
-                        'data'    => [
-                            'sn'               => $sn,
-                            'preset_id'        => $presetId,
-                            'preset_name'      => $preset['name'] ?? null,
-                            'smartolt_response'=> $this->summarizeAuthorizeResponse($smartoltBody, $response['raw_body']),
-                            'diagnostics'      => $diagnostics,
-                            'recovered'        => true,
-                        ],
-                    ];
+                    return $recovered;
                 }
 
                 $message = $smartoltMessage
@@ -313,8 +311,80 @@ class SmartoltPortalService
                 'message' => $e->getMessage(),
             ]);
 
+            $recovered = $this->recoverAuthorizedOnuAfterError(
+                $sn,
+                $presetId,
+                $preset,
+                $e->getMessage(),
+                $this->isTransientSmartoltError($e),
+            );
+            if ($recovered !== null) {
+                return $recovered;
+            }
+
             throw new RuntimeException('No se pudo autorizar la ONU en SmartOLT: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $preset
+     * @return array<string, mixed>|null
+     */
+    private function recoverAuthorizedOnuAfterError(
+        string $sn,
+        string $presetId,
+        ?array $preset,
+        ?string $errorMessage = null,
+        bool $retryWithDelays = false,
+    ): ?array {
+        $delays = $retryWithDelays ? [0, 3, 6] : [0];
+
+        foreach ($delays as $delay) {
+            if ($delay > 0) {
+                sleep($delay);
+            }
+
+            Cache::forget(self::CACHE_PENDING);
+
+            $stillPending = $this->findPendingOnuBySn($sn, true) !== null;
+            if ($stillPending) {
+                continue;
+            }
+
+            if ($this->findConfiguredOnuBySn($sn, true) === null) {
+                continue;
+            }
+
+            Log::info('SmartOLT authorize ONU recovered from configured check', [
+                'sn'    => $sn,
+                'error' => $errorMessage,
+                'delay' => $delay,
+            ]);
+
+            return [
+                'success' => true,
+                'message' => 'ONU autorizada en SmartOLT. Estado verificado tras demora en la respuesta.',
+                'data'    => [
+                    'sn'          => $sn,
+                    'preset_id'   => $presetId,
+                    'preset_name' => $preset['name'] ?? null,
+                    'recovered'   => true,
+                ],
+            ];
+        }
+
+        return null;
+    }
+
+    private function isTransientSmartoltError(\Throwable $e): bool
+    {
+        $msg = strtolower($e->getMessage());
+
+        return str_contains($msg, 'timed out')
+            || str_contains($msg, 'curl error 28')
+            || str_contains($msg, 'connection timed out')
+            || str_contains($msg, 'could not resolve host')
+            || str_contains($msg, 'connection refused');
     }
 
     /**
@@ -2322,11 +2392,12 @@ class SmartoltPortalService
      */
     public function resolveDualRxSignal(array $raw): array
     {
-        $onuMeta = $this->resolveSignalMetaFromField($raw, 'signal_1310');
+        // 1490 nm = Rx en la ONU (downstream). 1310 nm = Rx en la OLT (upstream).
+        $onuMeta = $this->resolveSignalMetaFromField($raw, 'signal_1490');
         if (! ($onuMeta['has_reading'] ?? false)) {
             $onuMeta = $this->resolveSignalMetaFromField($raw, 'signal');
         }
-        $oltMeta = $this->resolveSignalMetaFromField($raw, 'signal_1490');
+        $oltMeta = $this->resolveSignalMetaFromField($raw, 'signal_1310');
 
         $hasOnu = (bool) ($onuMeta['has_reading'] ?? false);
         $hasOlt = (bool) ($oltMeta['has_reading'] ?? false);
@@ -2395,8 +2466,8 @@ class SmartoltPortalService
             'has_both_readings' => false,
             'ok'                => false,
             'threshold_dbm'     => self::RX_THRESHOLD_DBM,
-            'onu'               => $this->emptySignalMeta('signal_1310'),
-            'olt'               => $this->emptySignalMeta('signal_1490'),
+            'onu'               => $this->emptySignalMeta('signal_1490'),
+            'olt'               => $this->emptySignalMeta('signal_1310'),
             'display'           => null,
         ];
     }

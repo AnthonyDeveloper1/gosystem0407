@@ -136,7 +136,28 @@ class InstallationService
 
     public function profileStatsForTechnician(User $technician): array
     {
-        return $this->summaryForTechnician($technician);
+        $today = Carbon::now('America/Lima');
+        $monthStart = $today->copy()->startOfMonth();
+        $base = $this->assignedInstallationQuery($technician);
+
+        return [
+            'total_asignadas' => (clone $base)->count(),
+            'instaladas_mes'  => (clone $base)
+                ->whereIn('estado', ['finalizado', 'completado'])
+                ->where(function (Builder $q) use ($monthStart) {
+                    $q->where('instalado_at', '>=', $monthStart)
+                        ->orWhere(function (Builder $inner) use ($monthStart) {
+                            $inner->whereNull('instalado_at')
+                                ->where('updated_at', '>=', $monthStart)
+                                ->whereIn('estado', ['finalizado', 'completado']);
+                        });
+                })
+                ->count(),
+            'activas' => (clone $base)
+                ->whereIn('estado', ['pendiente', 'en_camino', 'en_proceso', 'observado'])
+                ->count(),
+            'resumen_dia' => $this->summaryForTechnician($technician),
+        ];
     }
 
     /**
@@ -147,7 +168,7 @@ class InstallationService
         $installations = Installation::query()
             ->where('tecnico_id', $technician->id)
             ->whereIn('estado', ['finalizado', 'completado'])
-            ->with(['client.router:id,name', 'client.pppoePlan:id,nombre,precio_total', 'tecnico:id,name', 'finalizedBy:id,name'])
+            ->with(['client.pppoePlan:id,nombre'])
             ->orderByDesc('instalado_at')
             ->orderByDesc('updated_at')
             ->limit($limit)
@@ -159,9 +180,18 @@ class InstallationService
                 if (! $client) {
                     return null;
                 }
-                $client->setRelation('installations', collect([$installation]));
 
-                return $this->formatTechnicianListItem($client);
+                $codes = InstallationCode::resolveForClient($installation, $client);
+
+                return [
+                    'id'         => $installation->id,
+                    'client_id'  => $client->id,
+                    'cliente'    => $this->resolveClientFullName($client),
+                    'codigo'     => $codes['codigo'],
+                    'ot_code'    => $codes['ot_code'],
+                    'plan'       => $client->pppoePlan?->nombre,
+                    'instalado_at' => $installation->instalado_at?->toIso8601String(),
+                ];
             })
             ->filter()
             ->values()

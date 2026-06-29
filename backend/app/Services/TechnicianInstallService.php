@@ -111,8 +111,16 @@ class TechnicianInstallService
         try {
             return $this->runPreinstalar($client, $technician, $rawSn);
         } catch (TechnicianInstallException $e) {
+            if ($recovery = $this->recoverPreinstalarIfAlreadyDone($client)) {
+                return $recovery;
+            }
+
             throw $e;
         } catch (Throwable $e) {
+            if ($recovery = $this->recoverPreinstalarIfAlreadyDone($client)) {
+                return $recovery;
+            }
+
             throw new TechnicianInstallException($e->getMessage(), 'preinstalar', [], [
                 'exception' => class_basename($e),
             ]);
@@ -137,7 +145,7 @@ class TechnicianInstallService
 
         return [
             'success' => true,
-            'data'    => $this->buildPreinstalacionPayload($client, $installation->fresh()),
+            'data'    => $this->buildPreinstalacionPayload($client, $installation->fresh(), fetchLiveRx: false),
         ];
     }
 
@@ -153,8 +161,16 @@ class TechnicianInstallService
         try {
             return $this->runFinalizar($client, $technician, $summary);
         } catch (TechnicianInstallException $e) {
+            if ($recovery = $this->recoverFinalizarIfAlreadyDone($client, $summary)) {
+                return $recovery;
+            }
+
             throw $e;
         } catch (Throwable $e) {
+            if ($recovery = $this->recoverFinalizarIfAlreadyDone($client, $summary)) {
+                return $recovery;
+            }
+
             throw new TechnicianInstallException(
                 $e->getMessage(),
                 failedStep: $this->guessFailedStep($summary),
@@ -486,7 +502,7 @@ class TechnicianInstallService
     private function resolveOnuForRxReading(Installation $installation): ?array
     {
         $sn = trim((string) ($installation->smartolt_sn ?? ''));
-        if ($sn === '') {
+        if ($sn === '' || $installation->smartolt_authorized_at === null) {
             return null;
         }
 
@@ -501,18 +517,13 @@ class TechnicianInstallService
             }
         }
 
-        $onu = $this->smartoltPortal->findOnuBySn($sn, false);
-        if ($onu !== null) {
-            return $onu;
-        }
-
-        return $this->smartoltPortal->findOnuBySn($sn, true);
+        return $this->smartoltPortal->findConfiguredOnuBySn($sn, false);
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function buildPreinstalacionPayload(Client $client, ?Installation $installation): array
+    private function buildPreinstalacionPayload(Client $client, ?Installation $installation, bool $fetchLiveRx = true): array
     {
         if (! $installation) {
             return ['ready' => false];
@@ -522,7 +533,7 @@ class TechnicianInstallService
         $sn = trim((string) ($installation->smartolt_sn ?? ''));
         $rxSignal = $this->emptyRxPayload();
 
-        if ($sn !== '') {
+        if ($fetchLiveRx && $sn !== '') {
             try {
                 $onu = $this->resolveOnuForRxReading($installation);
                 if ($onu !== null) {
@@ -534,10 +545,10 @@ class TechnicianInstallService
         }
 
         if ($installation->rx_onu_dbm !== null || $installation->rx_olt_dbm !== null) {
-            $rxSignal = $this->mergeRxSignals(
-                $rxSignal,
-                $this->buildRxPayloadFromInstallation($installation),
-            );
+            $dbRx = $this->buildRxPayloadFromInstallation($installation);
+            $rxSignal = $fetchLiveRx
+                ? $this->mergeRxSignals($rxSignal, $dbRx)
+                : $dbRx;
         }
 
         return [
@@ -864,6 +875,65 @@ class TechnicianInstallService
         }
 
         return $this->smartoltPortal->findPendingOnuBySn($sn, true) !== null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function recoverPreinstalarIfAlreadyDone(Client $client): ?array
+    {
+        try {
+            $installation = $this->requireInstallation($client)->fresh();
+            if ($installation->smartolt_authorized_at === null || trim((string) $installation->smartolt_sn) === '') {
+                return null;
+            }
+
+            $payload = $this->buildPreinstalacionPayload($client, $installation);
+
+            return [
+                'success' => true,
+                'message' => 'ONU registrada en SmartOLT (estado verificado en servidor).',
+                'data'    => $payload,
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $summary
+     * @return array<string, mixed>|null
+     */
+    private function recoverFinalizarIfAlreadyDone(Client $client, array $summary): ?array
+    {
+        try {
+            $installation = $client->installations()->latest('id')->first();
+            if (! $installation || $installation->estado !== 'completado') {
+                return null;
+            }
+
+            $detail = $this->installations->show($client->fresh([
+                'router', 'pppoePlan', 'ipPoolAddress',
+                'installations' => fn ($q) => $q->latest('id')->limit(1),
+            ]));
+
+            foreach ($summary as &$row) {
+                $row['ok'] = true;
+                if (($row['detail'] ?? '') === 'Pendiente') {
+                    $row['detail'] = 'Completado (verificado).';
+                }
+            }
+            unset($row);
+
+            return [
+                'success' => true,
+                'message' => 'La instalación ya estaba completada (verificado en servidor).',
+                'data'    => $detail,
+                'summary' => $summary,
+            ];
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function syncSmartoltAuthorizationIfAlreadyDone(Installation $installation): bool

@@ -10,6 +10,11 @@ import tecnicoInstalacion from '@/services/tecnicoInstalacion'
 import clientEvidenceApi, { validateImageFile } from '@/services/clientEvidence'
 import { useGoToast, extractApiMessage } from '@/composables/useGoToast'
 import { instalacionesListPath } from '@/composables/useTecnicoNavigation'
+import {
+  isTransientNetworkError,
+  pollUntil,
+  verifyInstallationCompleted,
+} from '@/composables/useTecnicoInstallRecovery'
 
 const route = useRoute()
 const router = useRouter()
@@ -32,6 +37,8 @@ const routerPhotoFile = ref(null)
 const savedRouterUrl = ref('')
 const routerPhotoUploading = ref(false)
 const routerPhotoDone = ref(false)
+const verifyPending = ref(false)
+const verifying = ref(false)
 
 const rxSignal = computed(() => preinst.value?.rx_signal ?? null)
 const canFinalize = computed(() => Boolean(preinst.value?.can_finalize) && !finalizing.value)
@@ -54,12 +61,13 @@ const rxTone = computed(() => {
 })
 
 const rxHint = computed(() => {
+  if (refreshing.value) return 'Consultando potencia en SmartOLT…'
   const rx = rxSignal.value
   if (!rx) return 'Pulse Actualizar para leer potencia.'
   if (rx.ok) return 'Dentro de rango permitido.'
-  if (rx.has_both_readings) return 'Fuera de rango. Revise fibra y actualice.'
-  if (rx.has_reading) return 'Lectura parcial. Espere y actualice.'
-  return 'Sin lectura aún. Espere y actualice.'
+  if (rx.has_both_readings) return 'Fuera de rango. Revise fibra y pulse Actualizar.'
+  if (rx.has_reading) return 'Lectura parcial. Pulse Actualizar en unos segundos.'
+  return 'Sin lectura aún. Pulse Actualizar.'
 })
 
 async function loadRouterEvidence() {
@@ -118,8 +126,6 @@ async function load() {
       await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
       return
     }
-
-    await refreshPotencia(false)
   } catch (e) {
     error.value = e.response?.data?.message ?? 'No se pudo cargar la preinstalación.'
   } finally {
@@ -151,6 +157,63 @@ async function refreshPotencia(showSpinner = true) {
   }
 }
 
+async function applyCompletedInstall(message, res = null) {
+  installSuccess.value = true
+  installMessage.value = message
+  if (Array.isArray(res?.summary)) {
+    installSummary.value = res.summary
+  }
+  if (res?.data) {
+    client.value = res.data
+  }
+  routerPhotoStepVisible.value = false
+  successModalOpen.value = true
+  verifyPending.value = false
+  error.value = ''
+}
+
+async function recoverCompletedInstall(preferredMessage = null) {
+  const check = async () => {
+    const result = await verifyInstallationCompleted(clientId.value)
+    return result.completed ? result : null
+  }
+
+  const recovered = await pollUntil(check, { attempts: 3, delayMs: 2000 })
+  if (!recovered) return false
+
+  if (recovered.client) {
+    client.value = recovered.client
+  }
+
+  await applyCompletedInstall(
+    preferredMessage ?? 'La instalación se completó correctamente (verificado en servidor).',
+  )
+  await loadRouterEvidence()
+  return true
+}
+
+async function verifyInstallStatus() {
+  if (verifying.value) return
+  verifying.value = true
+  error.value = ''
+
+  try {
+    const recovered = await recoverCompletedInstall()
+    if (recovered) return
+
+    await refreshPotencia(false)
+    if (isCompleted.value) {
+      await applyCompletedInstall('La instalación ya estaba completada.')
+      return
+    }
+
+    error.value = 'Aún no se detecta la instalación completada. Revise señal e intente terminar de nuevo.'
+  } finally {
+    verifying.value = false
+    verifyPending.value = false
+  }
+}
+
 async function finalizar() {
   if (!canFinalize.value) return
 
@@ -161,20 +224,45 @@ async function finalizar() {
 
   try {
     const { data: res } = await tecnicoInstalacion.finalizar(clientId.value)
-    installSuccess.value = true
-    installMessage.value = res.message ?? 'Instalación realizada correctamente.'
-    installSummary.value = Array.isArray(res.summary) ? res.summary : []
-    client.value = res.data ?? client.value
-    routerPhotoStepVisible.value = false
-    successModalOpen.value = true
+    await applyCompletedInstall(
+      res.message ?? 'Instalación realizada correctamente.',
+      res,
+    )
   } catch (e) {
     const steps = e.response?.data?.summary
     if (Array.isArray(steps) && steps.length) {
       installSummary.value = steps
     }
+
+    if (await recoverCompletedInstall()) {
+      return
+    }
+
+    if (isTransientNetworkError(e)) {
+      verifyPending.value = true
+      error.value = 'La conexión se interrumpió. Si el cliente ya tiene servicio, pulse «Verificar estado».'
+      return
+    }
+
     error.value = e.response?.data?.message ?? 'No se pudo terminar la instalación.'
   } finally {
     finalizing.value = false
+  }
+}
+
+async function verifyRouterPhotoSaved() {
+  try {
+    const { data } = await clientEvidenceApi.list(clientId.value)
+    const items = Array.isArray(data?.data) ? data.data : []
+    const router = items.find((item) => item.type === 'INSTALACION_ROUTER')
+    if (!router) return false
+
+    savedRouterUrl.value = router.thumbnail_url || router.file_url || ''
+    routerPhotoFile.value = null
+    routerPhotoDone.value = true
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -199,6 +287,15 @@ async function uploadRouterPhoto() {
     routerPhotoDone.value = true
     goToast.success('Foto del router guardada.')
   } catch (e) {
+    const saved = isTransientNetworkError(e)
+      ? await pollUntil(() => verifyRouterPhotoSaved())
+      : await verifyRouterPhotoSaved()
+
+    if (saved) {
+      goToast.success('La foto del router ya estaba guardada.')
+      return
+    }
+
     goToast.apiError(e, 'No se pudo guardar la foto del router.')
   } finally {
     routerPhotoUploading.value = false
@@ -256,6 +353,15 @@ onMounted(load)
 
     <div v-if="error" class="inst-fase-alert inst-fase-alert--error mb-2 space-y-2">
       <p>{{ error }}</p>
+      <button
+        v-if="verifyPending"
+        type="button"
+        class="btn-secondary !text-xs w-full"
+        :disabled="verifying"
+        @click="verifyInstallStatus"
+      >
+        {{ verifying ? 'Verificando…' : 'Verificar estado' }}
+      </button>
       <ul v-if="installSummary.length" class="bg-white/70 rounded-lg border border-red-100 divide-y divide-red-50">
         <li
           v-for="step in installSummary"
@@ -320,7 +426,7 @@ onMounted(load)
               :disabled="refreshing"
               @click="refreshPotencia(true)"
             >
-              {{ refreshing ? '…' : 'Actualizar' }}
+              {{ refreshing ? 'Actualizando…' : 'Actualizar' }}
             </button>
           </div>
 
@@ -339,7 +445,7 @@ onMounted(load)
               Umbral: &gt; {{ rxSignal.threshold_dbm }} dBm
             </p>
           </div>
-          <p v-else class="inst-fase-block__desc">Pulse Actualizar para obtener la lectura.</p>
+          <p v-else class="inst-fase-block__desc">Sin lectura aún. Pulse Actualizar para consultar la ONU autorizada.</p>
         </div>
       </section>
 

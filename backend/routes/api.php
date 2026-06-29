@@ -21,6 +21,7 @@ use App\Http\Controllers\IpPoolController;
 use App\Http\Controllers\PonNetworkMappingController;
 use App\Http\Controllers\PppoePlanController;
 use App\Http\Controllers\SalesGoalSettingsController;
+use App\Http\Controllers\SalesLeadController;
 use App\Http\Controllers\SalesProspectController;
 use App\Http\Controllers\SalesRiskClientController;
 use App\Http\Controllers\SettingsController;
@@ -71,11 +72,22 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::middleware('role:vendedora,admin,supervisor')->prefix('ventas')->group(function () {
         Route::post('prospectos', [SalesProspectController::class, 'store']);
         Route::post('prospectos/{prospect}/evidence', [SalesProspectController::class, 'storeEvidence']);
+
+        Route::get('leads', [SalesLeadController::class, 'index']);
+        Route::post('leads', [SalesLeadController::class, 'store']);
+        Route::get('leads/{salesLead}', [SalesLeadController::class, 'show']);
+        Route::put('leads/{salesLead}', [SalesLeadController::class, 'update']);
+        Route::patch('leads/{salesLead}/estado', [SalesLeadController::class, 'updateEstado']);
+        Route::get('leads/{salesLead}/convertir', [SalesLeadController::class, 'convertPrefill']);
     });
 
     Route::middleware('role:admin,supervisor')->prefix('ventas')->group(function () {
         Route::post('prospectos/eliminar-seleccionados', [SalesProspectController::class, 'destroyBulk']);
         Route::delete('prospectos/{prospect}', [SalesProspectController::class, 'destroy']);
+    });
+
+    Route::middleware('role:admin')->prefix('ventas')->group(function () {
+        Route::delete('leads/{salesLead}', [SalesLeadController::class, 'destroy']);
     });
 
     Route::middleware('role:vendedora')->group(function () {

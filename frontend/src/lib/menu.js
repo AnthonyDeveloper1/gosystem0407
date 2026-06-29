@@ -71,6 +71,7 @@ export const OFFICE_MENU = [
     children: [
       { label: 'Dashboard ventas', to: '/ventas/inicio', roles: ['admin', 'supervisor'] },
       { label: 'Registrar prospecto', to: '/ventas/registrar', roles: ['admin', 'supervisor'] },
+      { label: 'Leads / Interesados', to: '/ventas/leads', roles: ['admin', 'supervisor'] },
       { label: 'Todos los prospectos', to: '/ventas/mis-prospectos', roles: ['admin', 'supervisor'] },
       { id: 'prospectos_pendientes', label: 'Prospectos pendientes', to: '/ventas/validacion/pendientes' },
       { label: 'Observados', to: '/ventas/validacion/observados' },
@@ -207,6 +208,7 @@ export const VENDEDORA_MENU = [
     icon: 'cart',
     children: [
       { label: 'Registrar prospecto', to: '/ventas/registrar' },
+      { label: 'Leads / Interesados', to: '/ventas/leads' },
       { label: 'Mis prospectos', to: '/ventas/mis-prospectos' },
       { label: 'En riesgo', to: '/ventas/en-riesgo' },
     ],

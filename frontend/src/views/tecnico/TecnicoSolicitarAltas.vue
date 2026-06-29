@@ -6,8 +6,8 @@ import InstallationCodeBadge from '@/components/instalaciones/InstallationCodeBa
 import TecnicoAltaCard from '@/components/tecnico/TecnicoAltaCard.vue'
 import tecnicoApi from '@/services/tecnico'
 import {
-  DISPONIBILIDAD_OPCIONES,
-  buildMotivoFromDisponibilidad,
+  MOTIVO_ATENCION_OPCIONES,
+  buildMotivoAtencion,
 } from '@/utils/tecnicoAltaCard'
 import { useGoToast } from '@/composables/useGoToast'
 import { navigateToInstalacionFase } from '@/composables/useTecnicoNavigation'
@@ -31,7 +31,7 @@ const summary = ref({
 
 const modalOpen = ref(false)
 const selectedRow = ref(null)
-const disponibilidad = ref('')
+const motivoSeleccionado = ref('')
 const notaOpcional = ref('')
 const motivoError = ref('')
 
@@ -90,7 +90,7 @@ async function load() {
 
 function openSolicitar(row) {
   selectedRow.value = row
-  disponibilidad.value = ''
+  motivoSeleccionado.value = ''
   notaOpcional.value = ''
   motivoError.value = ''
   modalOpen.value = true
@@ -100,23 +100,23 @@ function closeModal() {
   if (claiming.value) return
   modalOpen.value = false
   selectedRow.value = null
-  disponibilidad.value = ''
+  motivoSeleccionado.value = ''
   notaOpcional.value = ''
   motivoError.value = ''
 }
 
-function selectDisponibilidad(key) {
-  disponibilidad.value = key
+function selectMotivo(key) {
+  motivoSeleccionado.value = key
   motivoError.value = ''
 }
 
 async function confirmSolicitar() {
   if (!selectedRow.value || claiming.value) return
-  if (!disponibilidad.value) {
-    motivoError.value = 'Elige cuándo podrías atender la instalación.'
+  if (!motivoSeleccionado.value) {
+    motivoError.value = 'Elige el motivo por el cual puedes atender esta instalación.'
     return
   }
-  const text = buildMotivoFromDisponibilidad(disponibilidad.value, notaOpcional.value)
+  const text = buildMotivoAtencion(motivoSeleccionado.value, notaOpcional.value)
   if (text.length < 5) {
     motivoError.value = 'No se pudo armar el motivo. Intenta de nuevo.'
     return
@@ -129,7 +129,7 @@ async function confirmSolicitar() {
     goToast.success('Solicitud enviada. Pendiente de aprobación.')
     modalOpen.value = false
     selectedRow.value = null
-    disponibilidad.value = ''
+    motivoSeleccionado.value = ''
     notaOpcional.value = ''
     motivoError.value = ''
     activeTab.value = 'mis_solicitudes'
@@ -293,7 +293,7 @@ onMounted(load)
         <div class="bg-white rounded-2xl shadow-xl border border-gray-100 w-full max-w-md p-5">
           <h3 class="text-sm font-bold text-gray-900 mb-1">Solicitar alta</h3>
           <p class="text-xs text-gray-600 mb-3">
-            Indica cuándo podrías atender esta instalación. Oficina revisará tu solicitud.
+            Indica el motivo por el cual puedes atender esta instalación. Oficina revisará tu solicitud.
           </p>
           <p v-if="selectedRow" class="text-xs text-gray-500 mb-3 bg-slate-50 rounded-lg px-3 py-2">
             <span class="font-medium">
@@ -302,15 +302,15 @@ onMounted(load)
             <span v-if="rowTitleLocal(selectedRow)"> — {{ rowTitleLocal(selectedRow) }}</span>
           </p>
 
-          <label class="block text-xs font-medium text-gray-700 mb-1.5">¿Cuándo podrías atenderla? *</label>
+          <label class="block text-xs font-medium text-gray-700 mb-1.5">Motivo por el cual puedes atenderla *</label>
           <div class="tecnico-disponibilidad-grid mb-3">
             <button
-              v-for="opt in DISPONIBILIDAD_OPCIONES"
+              v-for="opt in MOTIVO_ATENCION_OPCIONES"
               :key="opt.key"
               type="button"
               class="tecnico-disponibilidad-btn"
-              :class="{ 'tecnico-disponibilidad-btn--active': disponibilidad === opt.key }"
-              @click="selectDisponibilidad(opt.key)"
+              :class="{ 'tecnico-disponibilidad-btn--active': motivoSeleccionado === opt.key }"
+              @click="selectMotivo(opt.key)"
             >
               <span class="tecnico-disponibilidad-btn__label">{{ opt.label }}</span>
               <span class="tecnico-disponibilidad-btn__hint">{{ opt.hint }}</span>
@@ -322,7 +322,7 @@ onMounted(load)
             v-model="notaOpcional"
             type="text"
             class="input !py-1.5 !text-sm w-full"
-            placeholder="Ej.: Estoy cerca de la zona…"
+            placeholder="Ej.: Detalle adicional para oficina…"
           />
 
           <p v-if="motivoError" class="text-xs text-red-600 mt-2">{{ motivoError }}</p>

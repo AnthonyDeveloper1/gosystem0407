@@ -204,6 +204,7 @@ class TicketService
             'client.pppoePlan:id,nombre',
             'client.ipPoolAddress:id,ip',
             'createdBy:id,name,email',
+            'assignedTo:id,name',
             'closedBy:id,name',
             'events.user:id,name',
         ]);
@@ -450,6 +451,253 @@ class TicketService
         });
     }
 
+    public function summaryForTechnician(User $technician): array
+    {
+        $today = Carbon::today(config('app.timezone', 'America/Lima'));
+        $monthStart = $today->copy()->startOfMonth();
+
+        $activos = SupportTicket::query()
+            ->where('assigned_to_id', $technician->id)
+            ->whereIn('estado', self::OPEN_ESTADOS)
+            ->count();
+
+        $disponibles = SupportTicket::query()
+            ->whereNull('assigned_to_id')
+            ->whereIn('estado', ['abierto', 'en_proceso'])
+            ->count();
+
+        $cerradosMes = SupportTicket::query()
+            ->where('assigned_to_id', $technician->id)
+            ->where('estado', 'cerrado')
+            ->where('cerrado_at', '>=', $monthStart)
+            ->count();
+
+        $avgHours = SupportTicket::query()
+            ->where('assigned_to_id', $technician->id)
+            ->where('estado', 'cerrado')
+            ->where('cerrado_at', '>=', $monthStart)
+            ->whereNotNull('created_at')
+            ->selectRaw('AVG(EXTRACT(EPOCH FROM (cerrado_at - created_at)) / 3600) as avg_hours')
+            ->value('avg_hours');
+
+        return [
+            'activos'        => $activos,
+            'disponibles'    => $disponibles,
+            'resueltos_mes'  => $cerradosMes,
+            'promedio_horas' => $avgHours !== null ? round((float) $avgHours, 1) : null,
+        ];
+    }
+
+    public function listAvailableForTechnician(array $filters = []): array
+    {
+        $query = SupportTicket::query()
+            ->with([
+                'client:id,dni,nombres,apellidos,telefono_1,telefono_2,direccion,latitud,longitud,estado,service_status',
+                'createdBy:id,name',
+                'assignedTo:id,name',
+            ])
+            ->whereNull('assigned_to_id')
+            ->whereIn('estado', ['abierto', 'en_proceso'])
+            ->orderByRaw("CASE prioridad WHEN 'urgente' THEN 0 WHEN 'alta' THEN 1 ELSE 2 END")
+            ->orderBy('fecha_atencion')
+            ->orderByDesc('created_at');
+
+        if (! empty($filters['search'])) {
+            $this->applySearchFilter($query, $filters['search']);
+        }
+
+        return $query->get()->map(fn (SupportTicket $t) => $this->formatListItem($t))->all();
+    }
+
+    public function listActiveForTechnician(User $technician, array $filters = []): array
+    {
+        $query = SupportTicket::query()
+            ->with([
+                'client:id,dni,nombres,apellidos,telefono_1,telefono_2,direccion,latitud,longitud,estado,service_status',
+                'createdBy:id,name',
+                'assignedTo:id,name',
+            ])
+            ->where('assigned_to_id', $technician->id)
+            ->whereIn('estado', self::OPEN_ESTADOS)
+            ->orderByRaw("CASE prioridad WHEN 'urgente' THEN 0 WHEN 'alta' THEN 1 ELSE 2 END")
+            ->orderBy('fecha_atencion')
+            ->orderByDesc('created_at');
+
+        if (! empty($filters['search'])) {
+            $this->applySearchFilter($query, $filters['search']);
+        }
+
+        return $query->get()->map(fn (SupportTicket $t) => $this->formatListItem($t))->all();
+    }
+
+    public function listHistoryForTechnician(User $technician, array $filters = []): array
+    {
+        $query = SupportTicket::query()
+            ->with([
+                'client:id,dni,nombres,apellidos,telefono_1,telefono_2,direccion,latitud,longitud,estado,service_status',
+                'createdBy:id,name',
+                'assignedTo:id,name',
+                'closedBy:id,name',
+            ])
+            ->where('assigned_to_id', $technician->id)
+            ->whereIn('estado', ['cerrado', 'cancelado', 'resuelto'])
+            ->orderByDesc('cerrado_at')
+            ->orderByDesc('updated_at')
+            ->limit(50);
+
+        if (! empty($filters['search'])) {
+            $this->applySearchFilter($query, $filters['search']);
+        }
+
+        return $query->get()->map(fn (SupportTicket $t) => $this->formatListItem($t))->all();
+    }
+
+    public function showForTechnician(SupportTicket $ticket, User $technician): array
+    {
+        $this->assertTechnicianCanView($ticket, $technician);
+
+        return $this->show($ticket);
+    }
+
+    public function acceptForTechnician(SupportTicket $ticket, User $technician): array
+    {
+        if ($ticket->assigned_to_id !== null) {
+            throw new RuntimeException('Este ticket ya fue asignado a otro técnico.');
+        }
+
+        if (! in_array($ticket->estado, ['abierto', 'en_proceso'], true)) {
+            throw new RuntimeException('Este ticket no está disponible para aceptar.');
+        }
+
+        return DB::transaction(function () use ($ticket, $technician) {
+            $anterior = $ticket->estado;
+            $ticket->update([
+                'assigned_to_id' => $technician->id,
+                'estado'         => 'en_proceso',
+            ]);
+
+            $this->recordEvent(
+                $ticket,
+                $technician,
+                'aceptado',
+                $anterior,
+                'en_proceso',
+                'Ticket aceptado por ' . $technician->name . '.',
+            );
+
+            return $this->show($ticket->fresh());
+        });
+    }
+
+    public function enCaminoForTechnician(SupportTicket $ticket, User $technician): array
+    {
+        $this->assertTechnicianOwnsTicket($ticket, $technician);
+
+        if (in_array($ticket->estado, ['cerrado', 'cancelado'], true)) {
+            throw new RuntimeException('No se puede iniciar el desplazamiento en un ticket cerrado.');
+        }
+
+        return DB::transaction(function () use ($ticket, $technician) {
+            if ($ticket->estado === 'abierto') {
+                $ticket->update(['estado' => 'en_proceso']);
+            }
+
+            $this->recordEvent(
+                $ticket,
+                $technician,
+                'en_camino',
+                $ticket->estado,
+                $ticket->estado,
+                'Técnico en camino hacia el cliente.',
+            );
+
+            return $this->show($ticket->fresh());
+        });
+    }
+
+    public function enSitioForTechnician(SupportTicket $ticket, User $technician): array
+    {
+        $this->assertTechnicianOwnsTicket($ticket, $technician);
+
+        if (in_array($ticket->estado, ['cerrado', 'cancelado'], true)) {
+            throw new RuntimeException('No se puede registrar llegada en un ticket cerrado.');
+        }
+
+        return DB::transaction(function () use ($ticket, $technician) {
+            $this->recordEvent(
+                $ticket,
+                $technician,
+                'en_sitio',
+                $ticket->estado,
+                $ticket->estado,
+                'Técnico llegó al domicilio del cliente.',
+            );
+
+            return $this->show($ticket->fresh());
+        });
+    }
+
+    /**
+     * @return array{ticket: array<string, mixed>, whatsapp: mixed}
+     */
+    public function finalizarForTechnician(SupportTicket $ticket, User $technician, string $resolucion): array
+    {
+        $this->assertTechnicianOwnsTicket($ticket, $technician);
+
+        $result = $this->cerrar($ticket, $technician, $resolucion);
+
+        $this->recordEvent(
+            $ticket->fresh(),
+            $technician,
+            'finalizado_campo',
+            'cerrado',
+            'cerrado',
+            'Atención finalizada en campo.',
+        );
+
+        return $result;
+    }
+
+    public function assignTechnician(SupportTicket $ticket, ?int $technicianId, User $actor): array
+    {
+        $this->assertEditable($ticket);
+
+        $technician = null;
+        if ($technicianId !== null) {
+            $technician = User::query()->findOrFail($technicianId);
+            if (! $technician->isTecnico() || ! $technician->active) {
+                throw new RuntimeException('El técnico seleccionado no es válido.');
+            }
+        }
+
+        return DB::transaction(function () use ($ticket, $technicianId, $technician, $actor) {
+            $anterior = $ticket->assigned_to_id;
+            $updates = ['assigned_to_id' => $technicianId];
+
+            if ($technicianId !== null && $ticket->estado === 'abierto') {
+                $updates['estado'] = 'en_proceso';
+            }
+
+            $ticket->update($updates);
+
+            $msg = $technicianId === null
+                ? 'Asignación de técnico removida.'
+                : 'Asignado a ' . ($technician?->name ?? 'técnico') . '.';
+
+            $this->recordEvent(
+                $ticket,
+                $actor,
+                'asignado',
+                null,
+                null,
+                $msg,
+                ['assigned_to_id' => $technicianId, 'anterior' => $anterior],
+            );
+
+            return $this->show($ticket->fresh());
+        });
+    }
+
     public function assertTicketEligibleClient(Client $client): void
     {
         if (! $this->isEligibleClient($client)) {
@@ -665,6 +913,10 @@ class TicketService
                 )
                 : null,
             'created_by'          => $ticket->createdBy?->name,
+            'assigned_to_id'      => $ticket->assigned_to_id,
+            'assigned_to'         => $ticket->assignedTo?->name,
+            'campo_fase'          => $this->resolveCampoFase($ticket),
+            'campo_fase_label'    => $this->campoFaseLabel($this->resolveCampoFase($ticket)),
             'created_at'          => $ticket->created_at?->toIso8601String(),
             'ultima_actividad_at' => $this->resolveUltimaActividad($ticket)?->toIso8601String(),
             'cerrado_at'          => $ticket->cerrado_at?->toIso8601String(),
@@ -728,5 +980,73 @@ class TicketService
             ])->values()->all(),
             'transiciones_permitidas' => self::TRANSITIONS[$ticket->estado] ?? [],
         ]);
+    }
+
+    private function applySearchFilter(Builder $query, string $search): void
+    {
+        $q = trim($search);
+        if ($q === '') {
+            return;
+        }
+
+        $query->where(function (Builder $sub) use ($q) {
+            if (preg_match('/^T-(\d+)$/i', $q, $m)) {
+                $sub->where('id', (int) $m[1]);
+
+                return;
+            }
+            if (ctype_digit($q)) {
+                $sub->where('id', (int) $q);
+            }
+            $like = '%' . $q . '%';
+            $sub->orWhere('asunto', 'ilike', $like)
+                ->orWhereHas('client', function (Builder $c) use ($like) {
+                    $c->where('dni', 'ilike', $like)
+                        ->orWhere('nombres', 'ilike', $like)
+                        ->orWhere('apellidos', 'ilike', $like);
+                });
+        });
+    }
+
+    private function assertTechnicianOwnsTicket(SupportTicket $ticket, User $technician): void
+    {
+        if ((int) $ticket->assigned_to_id !== (int) $technician->id) {
+            throw new RuntimeException('Este ticket no está asignado a usted.');
+        }
+    }
+
+    private function assertTechnicianCanView(SupportTicket $ticket, User $technician): void
+    {
+        if ($ticket->assigned_to_id === null) {
+            return;
+        }
+
+        $this->assertTechnicianOwnsTicket($ticket, $technician);
+    }
+
+    private function resolveCampoFase(SupportTicket $ticket): ?string
+    {
+        $tipo = SupportTicketEvent::query()
+            ->where('ticket_id', $ticket->id)
+            ->whereIn('tipo_evento', ['en_sitio', 'en_camino', 'aceptado'])
+            ->orderByDesc('id')
+            ->value('tipo_evento');
+
+        return match ($tipo) {
+            'en_sitio'  => 'en_sitio',
+            'en_camino' => 'en_camino',
+            'aceptado'  => 'asignado',
+            default     => $ticket->assigned_to_id ? 'asignado' : null,
+        };
+    }
+
+    private function campoFaseLabel(?string $fase): ?string
+    {
+        return match ($fase) {
+            'asignado'  => 'Asignado',
+            'en_camino' => 'En camino',
+            'en_sitio'  => 'En sitio',
+            default     => null,
+        };
     }
 }

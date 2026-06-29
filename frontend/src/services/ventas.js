@@ -22,15 +22,12 @@ export default {
   },
 
   create(payload) {
-    const isFormData = typeof FormData !== 'undefined' && payload instanceof FormData
-    return api.post('/ventas/prospectos', payload, isFormData ? {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    } : undefined)
+    return api.post('/ventas/prospectos', payload)
   },
 
   uploadEvidence(prospectId, formData) {
     return api.post(`/ventas/prospectos/${prospectId}/evidence`, formData, {
-      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120000,
     })
   },
 

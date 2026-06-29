@@ -11,6 +11,8 @@ class SmartoltService
 {
     private const TIMEOUT_SECONDS = 15;
 
+    public const AUTHORIZE_TIMEOUT_SECONDS = 120;
+
     public const DEFAULT_TEST_ENDPOINT = 'get_all_onus_details';
 
     /**
@@ -177,8 +179,14 @@ class SmartoltService
      * @param  array<string, scalar|null>  $form
      * @return array{ok: bool, status: int, body: array<string, mixed>|null, raw_body: string|null}
      */
-    public function requestForm(string $method, string $path, array $form, ?string $apiKey = null, ?string $baseUrl = null): array
-    {
+    public function requestForm(
+        string $method,
+        string $path,
+        array $form,
+        ?string $apiKey = null,
+        ?string $baseUrl = null,
+        int $timeoutSeconds = self::TIMEOUT_SECONDS,
+    ): array {
         $setting = $this->settingsService->get();
         $apiKey ??= $setting->decrypted_api_key;
         $baseUrl ??= $this->resolveBaseUrl($setting->base_url);
@@ -195,7 +203,7 @@ class SmartoltService
 
         $http = Http::acceptJson()
             ->withHeaders($this->buildHeaders($apiKey))
-            ->timeout(self::TIMEOUT_SECONDS);
+            ->timeout($timeoutSeconds);
 
         if (app()->environment('local')) {
             $http = $http->withoutVerifying();

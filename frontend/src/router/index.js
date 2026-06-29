@@ -298,6 +298,24 @@ const routes = [
         meta: { roles: ROLES.ventasSeller },
       },
       {
+        path: 'ventas/leads',
+        name: 'VentasLeads',
+        component: () => import('@/views/ventas/VentasLeadsList.vue'),
+        meta: { roles: ROLES.ventasSeller, title: 'Leads / Interesados' },
+      },
+      {
+        path: 'ventas/leads/nuevo',
+        name: 'VentasLeadNuevo',
+        component: () => import('@/views/ventas/VentasLeadForm.vue'),
+        meta: { roles: ROLES.ventasSeller, title: 'Nuevo lead' },
+      },
+      {
+        path: 'ventas/leads/:id/editar',
+        name: 'VentasLeadEditar',
+        component: () => import('@/views/ventas/VentasLeadForm.vue'),
+        meta: { roles: ROLES.ventasSeller, title: 'Editar lead' },
+      },
+      {
         path: 'ventas/mis-prospectos',
         name: 'VentasMisProspectos',
         component: () => import('@/views/ventas/VentasProspectosList.vue'),

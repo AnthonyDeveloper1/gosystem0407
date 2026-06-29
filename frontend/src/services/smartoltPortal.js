@@ -26,6 +26,8 @@ export default {
   },
 
   authorizePendingOnu(sn, payload) {
-    return api.post(`/smartolt/pending-onus/${encodeURIComponent(sn)}/authorize`, payload)
+    return api.post(`/smartolt/pending-onus/${encodeURIComponent(sn)}/authorize`, payload, {
+      timeout: 120000,
+    })
   },
 }

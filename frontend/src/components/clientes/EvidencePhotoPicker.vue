@@ -119,6 +119,7 @@ onBeforeUnmount(revokePreview)
     }"
   >
     <input
+      v-if="!uploadOnly"
       :id="`${inputId}-camera`"
       ref="cameraInput"
       type="file"
@@ -176,27 +177,17 @@ onBeforeUnmount(revokePreview)
     </template>
 
     <template v-else-if="previewModal">
-      <div class="evidence-photo-picker__compact-row">
-        <span class="evidence-photo-picker__status">{{ statusLabel }}</span>
+      <div class="evidence-photo-picker__compact-row evidence-photo-picker__compact-row--solo-actions">
         <div class="evidence-photo-picker__compact-actions">
           <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled" @click="openPreview">
-            Ver foto
+            Visualizar
           </button>
           <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled" @click="openGallery">
-            {{ modelValue ? 'Cambiar' : 'Subir otra' }}
-          </button>
-          <button
-            v-if="modelValue"
-            type="button"
-            class="evidence-photo-picker__mini-btn evidence-photo-picker__mini-btn--muted"
-            :disabled="disabled"
-            @click="removePhoto"
-          >
-            Quitar
+            Cambiar foto
           </button>
         </div>
       </div>
-      <p v-if="modelValue" class="evidence-photo-picker__meta-line">{{ modelValue.name }} · {{ formatFileSize(modelValue.size) }}</p>
+      <span class="sr-only">{{ statusLabel }}</span>
     </template>
 
     <template v-else>
@@ -295,6 +286,27 @@ onBeforeUnmount(revokePreview)
   border: 1px solid #e5e7eb;
   border-radius: 0.5rem;
   background: #f8fafc;
+}
+
+.evidence-photo-picker__compact-row--solo-actions {
+  justify-content: center;
+}
+
+.evidence-photo-picker__compact-row--solo-actions .evidence-photo-picker__compact-actions {
+  width: 100%;
+  justify-content: center;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 .evidence-photo-picker__status {

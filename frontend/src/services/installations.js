@@ -108,6 +108,8 @@ export default {
   },
 
   smartoltAuthorizeOnu(installationId, payload) {
-    return api.post(`/instalaciones/${installationId}/smartolt/authorize-onu`, payload)
+    return api.post(`/instalaciones/${installationId}/smartolt/authorize-onu`, payload, {
+      timeout: 120000,
+    })
   },
 }

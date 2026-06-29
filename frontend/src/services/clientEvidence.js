@@ -42,7 +42,7 @@ export function formatFileSize(bytes) {
 
 export default {
   capabilities() {
-    return api.get('/tecnico/evidence/capabilities')
+    return api.get('/evidence/capabilities')
   },
 
   list(clientId) {

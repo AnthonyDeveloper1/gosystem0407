@@ -78,3 +78,15 @@ backend/tmp_login_check.txt
 
 # Composer phar local
 backend/composer.phar
+
+# Copias locales / backups de desarrollo (no subir al repo)
+frontend/src.backup-*/
+frontend/src/_restore-backup-*/
+frontend/dist.backup-*/
+frontend/dist-frontend-verify/
+frontend/backups/
+backups/
+frontend/dist-build-smartolt/
+frontend/dist-smartolt-temp/
+**/*.backup-*
+**/id
