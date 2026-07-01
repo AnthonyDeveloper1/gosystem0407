@@ -11,7 +11,11 @@ class SmartoltService
 {
     private const TIMEOUT_SECONDS = 15;
 
+    public const DEFAULT_TIMEOUT_SECONDS = 15;
+
     public const AUTHORIZE_TIMEOUT_SECONDS = 120;
+
+    public const RESYNC_TIMEOUT_SECONDS = 90;
 
     public const DEFAULT_TEST_ENDPOINT = 'get_all_onus_details';
 

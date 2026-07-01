@@ -13,6 +13,7 @@ import ClientEmailSmsTab from '@/components/clientes/ClientEmailSmsTab.vue'
 import ClientDocumentosTab from '@/components/clientes/ClientDocumentosTab.vue'
 import ClientEstadisticasTab from '@/components/clientes/ClientEstadisticasTab.vue'
 import ClientLogTab from '@/components/clientes/ClientLogTab.vue'
+import ClientSmartoltTab from '@/components/clientes/ClientSmartoltTab.vue'
 import activeClientsApi from '@/services/activeClients'
 
 const DETAIL_TABS = [
@@ -25,6 +26,7 @@ const DETAIL_TABS = [
   { id: 'estadisticas', label: 'Estadísticas' },
   { id: 'evidencias', label: 'Evidencias' },
   { id: 'log', label: 'Log' },
+  { id: 'smartolt', label: 'Smartolt' },
 ]
 
 const VALID_TABS = new Set(DETAIL_TABS.map((t) => t.id))
@@ -151,6 +153,10 @@ onMounted(() => {
 
           <div v-else-if="activeTab === 'log'" class="client-tab-content client-tab-single-column">
             <ClientLogTab :client-id="clientId" />
+          </div>
+
+          <div v-else-if="activeTab === 'smartolt'" class="client-tab-content client-tab-single-column">
+            <ClientSmartoltTab :client-id="clientId" />
           </div>
         </div>
       </div>

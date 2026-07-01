@@ -2,6 +2,7 @@
 import { computed, ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import ImageLightboxModal from '@/components/ui/ImageLightboxModal.vue'
 import { validateImageFile, formatFileSize } from '@/services/clientEvidence'
+import { compressFieldEvidenceImage } from '@/lib/imageCompress'
 
 const props = defineProps({
   modelValue: { type: Object, default: null },
@@ -16,9 +17,10 @@ const props = defineProps({
   previewModal: { type: Boolean, default: false },
   existingImageUrl: { type: String, default: '' },
   existingImageLabel: { type: String, default: 'Foto guardada' },
+  compress: { type: Boolean, default: true },
 })
 
-const emit = defineEmits(['update:modelValue', 'error'])
+const emit = defineEmits(['update:modelValue', 'error', 'compressing'])
 
 const rootRef = ref(null)
 const cameraInput = ref(null)
@@ -26,6 +28,7 @@ const galleryInput = ref(null)
 const previewUrl = ref('')
 const localError = ref('')
 const lightboxOpen = ref(false)
+const optimizing = ref(false)
 
 const hasImage = computed(() => Boolean(props.modelValue || props.existingImageUrl))
 const previewSrc = computed(() => previewUrl.value || props.existingImageUrl || '')
@@ -59,7 +62,7 @@ async function scrollPickerIntoView() {
   })
 }
 
-function setFile(file) {
+async function setFile(file) {
   localError.value = ''
   const err = validateImageFile(file)
   if (err) {
@@ -67,16 +70,31 @@ function setFile(file) {
     emit('error', err)
     return
   }
+
   revokePreview()
-  previewUrl.value = URL.createObjectURL(file)
-  emit('update:modelValue', file)
-  scrollPickerIntoView()
+  optimizing.value = true
+  emit('compressing', true)
+  try {
+    const prepared = props.compress
+      ? await compressFieldEvidenceImage(file)
+      : file
+    previewUrl.value = URL.createObjectURL(prepared)
+    emit('update:modelValue', prepared)
+    scrollPickerIntoView()
+  } catch (e) {
+    const message = e?.message ?? 'No se pudo preparar la imagen.'
+    localError.value = message
+    emit('error', message)
+  } finally {
+    optimizing.value = false
+    emit('compressing', false)
+  }
 }
 
 function onFileChange(e) {
   const file = e.target.files?.[0]
   if (e.target) e.target.value = ''
-  if (!file) return
+  if (!file || optimizing.value) return
   setFile(file)
 }
 
@@ -152,10 +170,10 @@ onBeforeUnmount(revokePreview)
           <button
             type="button"
             class="btn-secondary evidence-photo-picker__pick-btn evidence-photo-picker__pick-btn--solo"
-            :disabled="disabled"
+            :disabled="disabled || optimizing"
             @click="openGallery"
           >
-            {{ uploadLabel }}
+            {{ optimizing ? 'Optimizando…' : uploadLabel }}
           </button>
         </template>
         <template v-else>
@@ -164,11 +182,11 @@ onBeforeUnmount(revokePreview)
           </span>
           <span v-if="!compact" class="text-[11px] text-gray-400 mt-1">Máx. 8 MB · Se guardará optimizada.</span>
           <div class="evidence-photo-picker__pick-actions">
-            <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openCamera">
+            <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled || optimizing" @click="openCamera">
               Tomar foto
             </button>
-            <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled" @click="openGallery">
-              Elegir de galería
+            <button type="button" class="btn-secondary evidence-photo-picker__pick-btn" :disabled="disabled || optimizing" @click="openGallery">
+              {{ optimizing ? 'Optimizando…' : 'Elegir de galería' }}
             </button>
           </div>
         </template>
@@ -182,8 +200,8 @@ onBeforeUnmount(revokePreview)
           <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled" @click="openPreview">
             Visualizar
           </button>
-          <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled" @click="openGallery">
-            Cambiar foto
+          <button type="button" class="evidence-photo-picker__mini-btn" :disabled="disabled || optimizing" @click="openGallery">
+            {{ optimizing ? 'Optimizando…' : 'Cambiar foto' }}
           </button>
         </div>
       </div>

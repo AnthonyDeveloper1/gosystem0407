@@ -27,7 +27,9 @@ const ZXING_OPTIONS = {
 }
 
 export function sanitizeScanRaw(text) {
-  return String(text ?? '').trim().toUpperCase().replace(/[\s\-:]/g, '')
+  let value = String(text ?? '').trim().toUpperCase()
+  value = value.replace(/^(?:SN|SERIAL|ESN)[=:\s#-]*/i, '')
+  return value.replace(/[\s\-:]/g, '')
 }
 
 /** GPON hex 16 → vendor (48575443F35191AB → HWTCF35191AB). */
@@ -58,14 +60,40 @@ export function extractOnuSerial(raw) {
     return primaryOnuSerial(direct)
   }
 
+  const snLabel = text.match(/(?:SN|SERIAL|ESN)[=:\s#-]+([A-Z0-9\-]{8,24})/i)
+  if (snLabel) {
+    const fromLabel = primaryOnuSerial(snLabel[1])
+    if (isLikelyOnuSerial(fromLabel)) {
+      return fromLabel
+    }
+  }
+
+  const zteMatch = text.match(/\b(ZTEG[\-]?[A-F0-9]{8})\b/i)
+  if (zteMatch) {
+    const zte = primaryOnuSerial(zteMatch[1])
+    if (isLikelyOnuSerial(zte)) {
+      return zte
+    }
+  }
+
   const hexMatch = text.match(/([0-9A-F]{16})/i)
   if (hexMatch && isLikelyOnuSerial(hexMatch[1])) {
     return primaryOnuSerial(hexMatch[1])
   }
 
-  const vendorMatch = text.match(/([A-Z]{4}[A-Z0-9]{8,12})/i)
-  if (vendorMatch && isLikelyOnuSerial(vendorMatch[1])) {
-    return primaryOnuSerial(vendorMatch[1])
+  const vendorMatches = [...text.matchAll(/([A-Z]{4}[A-Z0-9]{8,12})/gi)]
+  let bestVendor = ''
+  for (const match of vendorMatches) {
+    const candidate = primaryOnuSerial(match[1])
+    if (!isLikelyOnuSerial(candidate)) {
+      continue
+    }
+    if (candidate.length > bestVendor.length) {
+      bestVendor = candidate
+    }
+  }
+  if (bestVendor) {
+    return bestVendor
   }
 
   return ''
@@ -75,6 +103,20 @@ export function primaryOnuSerial(value) {
   const sanitized = sanitizeScanRaw(value)
   const vendor = gponHexToVendor(sanitized)
   return vendor ?? sanitized
+}
+
+export function resolveOnuSerialInput(raw) {
+  const extracted = extractOnuSerial(raw)
+  if (extracted) {
+    return extracted
+  }
+
+  const sanitized = sanitizeScanRaw(raw)
+  if (isLikelyOnuSerial(sanitized)) {
+    return primaryOnuSerial(sanitized)
+  }
+
+  return ''
 }
 
 /** Filtra MAC, EAN, QR WiFi y otros códigos que no son SN de ONU. */
@@ -137,6 +179,90 @@ export function cropVideoToScanRegion(video, canvas) {
 
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh)
   return canvas
+}
+
+export function cropCanvasToScanRegion(sourceCanvas, targetCanvas = null) {
+  const canvas = targetCanvas ?? document.createElement('canvas')
+  const sw = Math.floor(sourceCanvas.width * SCAN_FRAME.widthRatio)
+  const sh = Math.floor(sourceCanvas.height * SCAN_FRAME.heightRatio)
+  const sx = Math.floor((sourceCanvas.width - sw) / 2)
+  const sy = Math.floor((sourceCanvas.height - sh) / 2)
+
+  canvas.width = sw
+  canvas.height = sh
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) {
+    return null
+  }
+
+  ctx.drawImage(sourceCanvas, sx, sy, sw, sh, 0, 0, sw, sh)
+  return canvas
+}
+
+export function captureVideoFrame(video) {
+  if (!video?.videoWidth || !video?.videoHeight) {
+    return null
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = video.videoWidth
+  canvas.height = video.videoHeight
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) {
+    return null
+  }
+
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+  return canvas
+}
+
+async function detectOnCanvas(canvas) {
+  if (supportsNativeBarcodeDetector()) {
+    try {
+      const detector = new BarcodeDetector({ formats: ['code_128'] })
+      const codes = await detector.detect(canvas)
+      for (const code of codes ?? []) {
+        const serial = extractOnuSerial(code?.rawValue)
+        if (serial) {
+          return serial
+        }
+      }
+    } catch {
+      // fallback zxing
+    }
+  }
+
+  try {
+    const reader = new BrowserMultiFormatOneDReader(ZXING_HINTS)
+    const result = reader.decodeFromCanvas(canvas)
+    const serial = extractOnuSerial(result?.getText?.())
+    if (serial) {
+      return serial
+    }
+  } catch {
+    // try crop
+  }
+
+  return null
+}
+
+/** Decodifica SN desde foto/canvas: intenta frame completo y franja central. */
+export async function decodeBarcodeFromCanvas(sourceCanvas) {
+  if (!sourceCanvas) {
+    return ''
+  }
+
+  const fullSerial = await detectOnCanvas(sourceCanvas)
+  if (fullSerial) {
+    return fullSerial
+  }
+
+  const cropped = cropCanvasToScanRegion(sourceCanvas)
+  if (!cropped) {
+    return ''
+  }
+
+  return (await detectOnCanvas(cropped)) ?? ''
 }
 
 /**
@@ -372,6 +498,20 @@ export class OnuBarcodeScanner {
     } catch {
       return undefined
     }
+  }
+
+  /** Captura el frame actual y decodifica el SN en un solo paso. */
+  async captureAndDecode() {
+    if (!this.video) {
+      return ''
+    }
+
+    const frame = captureVideoFrame(this.video)
+    if (!frame) {
+      return ''
+    }
+
+    return decodeBarcodeFromCanvas(frame)
   }
 
   async stop() {

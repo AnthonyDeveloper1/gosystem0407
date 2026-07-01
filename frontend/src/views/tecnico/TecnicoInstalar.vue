@@ -5,7 +5,7 @@ import ModuleHeader from '@/components/ui/ModuleHeader.vue'
 import TecnicoInstalacionFaseNav from '@/components/tecnico/TecnicoInstalacionFaseNav.vue'
 import installationsApi from '@/services/installations'
 import tecnicoInstalacion from '@/services/tecnicoInstalacion'
-import { OnuBarcodeScanner, isLikelyOnuSerial } from '@/lib/onuBarcodeScanner'
+import { OnuBarcodeScanner, resolveOnuSerialInput } from '@/lib/onuBarcodeScanner'
 import {
   isTransientNetworkError,
   pollUntil,
@@ -17,17 +17,56 @@ const router = useRouter()
 const clientId = computed(() => route.params.id)
 
 const loading = ref(true)
+const redirecting = ref(false)
 const previewError = ref('')
 const client = ref(null)
 const isCompleted = computed(() => client.value?.installation?.estado === 'completado')
-const clientLabel = computed(() => client.value?.codigo || client.value?.documento || '')
+const clientLabel = computed(() => client.value?.codigo || client.value?.documento || `Cliente #${clientId.value}`)
+const pageTitle = computed(() => (
+  loading.value && !client.value
+    ? 'Cargando ONU…'
+    : `Escanear ONU — ${clientLabel.value}`
+))
 
 const manualSn = ref('')
 const preview = ref(null)
 const previewLoading = ref(false)
 const preinstalling = ref(false)
+const preinstallPhase = ref('')
 const verifyPending = ref(false)
 const verifying = ref(false)
+const fasePayload = ref(null)
+const desvinculando = ref(false)
+
+const linkedPreinst = computed(() => {
+  const pre = fasePayload.value?.preinstalacion
+  if (pre?.ready) return pre
+  const inst = client.value?.installation
+  const sn = String(inst?.smartolt?.sn ?? inst?.smartolt_sn ?? '').trim()
+  if (sn && (inst?.smartolt?.authorized || inst?.smartolt_authorized_at)) {
+    return {
+      ready: true,
+      smartolt_sn: sn,
+      onu: {
+        sn,
+        onu_type: inst?.smartolt?.onu_type ?? inst?.smartolt_onu_type,
+        olt: inst?.smartolt?.olt_name ?? inst?.smartolt_olt_name,
+        olt_id: inst?.smartolt?.olt_id ?? inst?.smartolt_olt_id,
+        board: inst?.smartolt?.board ?? inst?.smartolt_board,
+        port: inst?.smartolt?.port ?? inst?.smartolt_port,
+      },
+    }
+  }
+  return null
+})
+
+const canCambiarOnu = computed(() => {
+  if (isCompleted.value) return false
+  const explicit = fasePayload.value?.can_cambiar_onu ?? linkedPreinst.value?.can_cambiar_onu
+  if (explicit === false) return false
+  if (explicit === true) return true
+  return Boolean(linkedPreinst.value?.ready)
+})
 
 const scannerActive = ref(false)
 const scannerStarting = ref(false)
@@ -52,19 +91,54 @@ function formatPreviewHint(previewData) {
   return previewData.message ?? 'Confirme el serial con la etiqueta de la ONU.'
 }
 
-function normalizeScan(text) {
-  return String(text ?? '').trim().toUpperCase().replace(/[\s\-:]/g, '')
-}
-
 async function loadClient() {
   loading.value = true
+  redirecting.value = false
   previewError.value = ''
   try {
-    const { data: clientRes } = await installationsApi.show(clientId.value)
+    const [{ data: clientRes }, { data: faseBody }] = await Promise.all([
+      installationsApi.show(clientId.value),
+      tecnicoInstalacion.fase(clientId.value),
+    ])
     client.value = clientRes.data ?? clientRes
+    fasePayload.value = faseBody?.data ?? faseBody
+    loading.value = false
 
-    if (await redirectToPhaseIfReady()) {
+    if (
+      client.value?.installation?.estado === 'completado'
+      || client.value?.estado === 'activo'
+      || fasePayload.value?.fase === 'completada'
+    ) {
+      redirecting.value = true
+      await router.replace(`/tecnico/instalaciones/${clientId.value}/instalar`)
       return
+    }
+
+    const fase = fasePayload.value?.fase
+    if (fase === 'preinstalada' || fase === 'completada' || fasePayload.value?.preinstalacion?.ready) {
+      redirecting.value = true
+      await router.replace(fasePayload.value?.path ?? `/tecnico/instalaciones/${clientId.value}/instalar`)
+      return
+    }
+
+    const sn = String(
+      client.value?.installation?.smartolt?.sn
+      ?? client.value?.installation?.smartolt_sn
+      ?? manualSn.value
+      ?? '',
+    ).trim()
+
+    if (linkedPreinst.value) {
+      return
+    }
+
+    if (fase === 'onu' || sn) {
+      const recovered = await verifyPreinstalacionReady(clientId.value, sn || null, fasePayload.value)
+      if (recovered.ready) {
+        fasePayload.value = recovered.payload
+        redirecting.value = true
+        await router.replace(recovered.payload?.path ?? `/tecnico/instalaciones/${clientId.value}/instalar`)
+      }
     }
   } catch (e) {
     previewError.value = e.response?.data?.message ?? 'No se pudo cargar la instalación.'
@@ -74,30 +148,23 @@ async function loadClient() {
 }
 
 async function lookupSn(sn) {
-  const value = normalizeScan(sn)
-  if (!value) {
-    previewError.value = 'Ingrese o escanee un número de serie.'
-    return
-  }
-  if (!isLikelyOnuSerial(value)) {
-    previewError.value = 'El código no parece un SN de ONU. Use el código de barras debajo de la MAC.'
+  const raw = String(sn ?? '').trim()
+  if (!raw) {
+    previewError.value = 'Ingrese o escanee el SN de la ONU.'
     return
   }
 
+  const resolved = resolveOnuSerialInput(raw)
+  manualSn.value = resolved || raw
   previewLoading.value = true
   previewError.value = ''
   preview.value = null
 
   try {
-    const { data: res } = await tecnicoInstalacion.onuPreview(clientId.value, value)
+    const { data: res } = await tecnicoInstalacion.onuPreview(clientId.value, raw)
     preview.value = res.data
     if (!res.data?.found) {
-      previewError.value = res.data?.message ?? 'ONU no encontrada.'
-      return
-    }
-
-    if (await redirectToPhaseIfReady()) {
-      return
+      previewError.value = res.data?.message ?? 'ONU no encontrada en SmartOLT.'
     }
   } catch (e) {
     previewError.value = e.response?.data?.message ?? 'No se pudo buscar la ONU.'
@@ -109,7 +176,7 @@ async function lookupSn(sn) {
 async function onScanSuccess(decodedText) {
   if (scanHandled) return
   scanHandled = true
-  const sn = normalizeScan(decodedText)
+  const sn = resolveOnuSerialInput(decodedText) || String(decodedText ?? '').trim()
   manualSn.value = sn
   await stopScanner()
   lookupSn(sn).finally(() => {
@@ -186,9 +253,7 @@ async function redirectToPhaseIfReady() {
     const fase = payload.fase
     const ready = Boolean(payload.preinstalacion?.ready)
     if (fase === 'preinstalada' || fase === 'completada' || ready) {
-      await stopScanner()
-      const path = payload.path ?? `/tecnico/instalaciones/${clientId.value}/instalar`
-      await router.push(path)
+      await goToFase3(payload.preinstalacion ?? null)
       return true
     }
   } catch {
@@ -197,19 +262,61 @@ async function redirectToPhaseIfReady() {
   return false
 }
 
-async function recoverPreinstalacion() {
+async function recoverPreinstalacion({ showProgress = false } = {}) {
+  const sn = preview.value?.scanned_sn || preview.value?.normalized_sn || manualSn.value || null
+  if (showProgress) {
+    preinstallPhase.value = 'Verificando autorización…'
+    previewError.value = ''
+  }
+
   const check = async () => {
-    const result = await verifyPreinstalacionReady(clientId.value)
+    const result = await verifyPreinstalacionReady(clientId.value, sn)
     return result.ready ? result : null
   }
 
-  const recovered = await pollUntil(check, { attempts: 3, delayMs: 2000 })
+  const recovered = await pollUntil(check, { attempts: 5, delayMs: 2000 })
   if (!recovered) return false
 
-  await stopScanner()
-  const path = recovered.payload?.path ?? `/tecnico/instalaciones/${clientId.value}/instalar`
-  await router.push(path)
+  await goToFase3(recovered.payload?.preinstalacion ?? null)
   return true
+}
+
+async function goToFase3(payload = null) {
+  await stopScanner()
+  if (payload) {
+    fasePayload.value = {
+      fase: 'preinstalada',
+      path: `/tecnico/instalaciones/${clientId.value}/instalar`,
+      preinstalacion: payload,
+    }
+  }
+  await router.replace(`/tecnico/instalaciones/${clientId.value}/instalar`)
+}
+
+async function cambiarOnuVinculada() {
+  if (desvinculando.value || !canCambiarOnu.value) return
+  const sn = linkedPreinst.value?.smartolt_sn ?? linkedPreinst.value?.onu?.sn ?? 'actual'
+  if (!window.confirm(
+    `Se quitará el vínculo con la ONU ${sn}.\n\n`
+    + 'GO Systems intentará eliminarla también en SmartOLT.\n\n'
+    + '¿Desea escanear otra ONU?',
+  )) {
+    return
+  }
+  desvinculando.value = true
+  previewError.value = ''
+  try {
+    const { data: res } = await tecnicoInstalacion.desvincularOnu(clientId.value)
+    fasePayload.value = res?.data ?? res
+    preview.value = null
+    manualSn.value = ''
+    verifyPending.value = false
+    await stopScanner()
+  } catch (e) {
+    previewError.value = e.response?.data?.message ?? 'No se pudo desvincular la ONU.'
+  } finally {
+    desvinculando.value = false
+  }
 }
 
 async function verifyPreinstalacionStatus() {
@@ -231,30 +338,34 @@ async function preinstalar() {
   if (!preview.value?.found || !preview.value?.normalized_sn || preinstalling.value) return
 
   preinstalling.value = true
+  preinstallPhase.value = 'Autorizando en SmartOLT…'
   previewError.value = ''
+  verifyPending.value = false
   try {
-    const sn = preview.value.scanned_sn || preview.value.normalized_sn
+    const sn = preview.value.normalized_sn || preview.value.scanned_sn
     const { data: res } = await tecnicoInstalacion.preinstalar(clientId.value, sn)
     await stopScanner()
 
     if (res?.success === false) {
+      if (await recoverPreinstalacion({ showProgress: true })) return
       if (await redirectToPhaseIfReady()) return
       previewError.value = res?.message ?? 'No se pudo preinstalar la ONU en SmartOLT.'
       return
     }
 
-    await router.push(`/tecnico/instalaciones/${clientId.value}/instalar`)
+    await goToFase3(res?.data ?? null)
   } catch (e) {
-    if (await recoverPreinstalacion()) return
+    if (await recoverPreinstalacion({ showProgress: true })) return
     if (await redirectToPhaseIfReady()) return
 
     const isTimeout = isTransientNetworkError(e)
-    verifyPending.value = isTimeout
+    verifyPending.value = isTimeout || Boolean(preview.value?.normalized_sn)
     previewError.value = isTimeout
-      ? 'La conexión se interrumpió. Si la ONU ya está en SmartOLT, pulse «Verificar estado».'
-      : (e.response?.data?.message ?? 'No se pudo preinstalar la ONU en SmartOLT.')
+      ? 'La conexión se interrumpió. Verificando si ya autorizó… pulse «Verificar estado» si no avanza solo.'
+      : (e.response?.data?.message ?? 'No se pudo preinstalar. Si ya autorizó en SmartOLT, pulse «Verificar estado».')
   } finally {
     preinstalling.value = false
+    preinstallPhase.value = ''
   }
 }
 
@@ -265,9 +376,8 @@ onBeforeUnmount(stopScanner)
 <template>
   <div class="page-content tecnico-instalacion-fase" data-module="app">
     <ModuleHeader
-      v-if="client"
       eyebrow="Portal técnico · Fase 2"
-      :title="`Escanear ONU — ${clientLabel}`"
+      :title="pageTitle"
       subtitle="Código de barras del SN debajo de la MAC."
     >
       <template #actions>
@@ -275,12 +385,57 @@ onBeforeUnmount(stopScanner)
       </template>
     </ModuleHeader>
 
-    <TecnicoInstalacionFaseNav v-if="client" :client-id="clientId" :current="2" />
+    <TecnicoInstalacionFaseNav :client-id="clientId" :current="2" />
 
-    <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando…</div>
+    <div v-if="loading || redirecting" class="inst-fase-loading">
+      <span class="inst-fase-loading__spinner" aria-hidden="true" />
+      <p>{{ redirecting ? 'Redirigiendo…' : 'Cargando instalación…' }}</p>
+    </div>
 
     <template v-else-if="client">
-      <template v-if="!isCompleted && !preview?.found">
+      <section
+        v-if="!isCompleted && linkedPreinst && !preview?.found"
+        class="inst-fase-panel mb-3"
+      >
+        <div class="inst-fase-panel__bar" />
+        <div class="inst-fase-panel__body">
+          <div class="inst-fase-block__head">
+            <span class="inst-fase-block__head-meta text-lg">✓</span>
+            <div>
+              <h2 class="inst-fase-block__title">ONU ya registrada</h2>
+              <p class="inst-fase-block__desc">Esta instalación ya tiene una ONU vinculada en SmartOLT.</p>
+            </div>
+          </div>
+
+          <div class="inst-fase-sn">
+            <span class="inst-fase-sn__label">Serial</span>
+            <p class="inst-fase-sn__value">{{ linkedPreinst.smartolt_sn ?? linkedPreinst.onu?.sn }}</p>
+          </div>
+
+          <div class="inst-fase-grid">
+            <div><span>Modelo</span><p>{{ linkedPreinst.onu?.onu_type ?? '—' }}</p></div>
+            <div><span>OLT</span><p>{{ linkedPreinst.onu?.olt ?? linkedPreinst.onu?.olt_id ?? '—' }}</p></div>
+            <div><span>PON</span><p>{{ linkedPreinst.onu?.board ?? '—' }} / {{ linkedPreinst.onu?.port ?? '—' }}</p></div>
+          </div>
+
+          <div class="flex flex-col gap-2 mt-3">
+            <button type="button" class="inst-fase-cta" @click="goToFase3()">
+              Continuar a fase 3
+            </button>
+            <button
+              v-if="canCambiarOnu"
+              type="button"
+              class="btn-secondary w-full !text-xs"
+              :disabled="desvinculando"
+              @click="cambiarOnuVinculada"
+            >
+              {{ desvinculando ? 'Desvinculando…' : 'Cambiar ONU' }}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <template v-if="!isCompleted && !preview?.found && !linkedPreinst">
         <section ref="scannerSectionRef" class="inst-fase-panel">
           <div class="inst-fase-panel__bar" />
           <div class="inst-fase-panel__body">
@@ -342,7 +497,7 @@ onBeforeUnmount(stopScanner)
                 <span class="inst-fase-block__icon inst-fase-block__icon--green" aria-hidden="true">⌨</span>
                 <div>
                   <h2 class="inst-fase-block__title">Ingresar SN manualmente</h2>
-                  <p class="inst-fase-block__desc">Si la cámara no lee el código.</p>
+                  <p class="inst-fase-block__desc">Acepta SN vendor (ZTEG…, HWTC…) o hex GPON de 16 caracteres.</p>
                 </div>
               </div>
 
@@ -351,7 +506,7 @@ onBeforeUnmount(stopScanner)
                   v-model="manualSn"
                   type="text"
                   class="inst-fase-manual-input"
-                  placeholder="48575443F35191AB"
+                  placeholder="ZTEGDC5D7B36, ZTEG-DC5D7B36 o 5A544547DC5D7B36"
                   autocomplete="off"
                   spellcheck="false"
                   @keyup.enter="lookupSn(manualSn)"
@@ -414,7 +569,7 @@ onBeforeUnmount(stopScanner)
               :disabled="preinstalling"
               @click="preinstalar"
             >
-              {{ preinstalling ? 'Registrando…' : 'Preinstalar en SmartOLT' }}
+              {{ preinstalling ? (preinstallPhase || 'Registrando…') : 'Preinstalar en SmartOLT' }}
             </button>
           </div>
         </section>

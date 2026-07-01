@@ -500,12 +500,28 @@ const router = createRouter({
 
 router.beforeEach(async (to, _from, next) => {
   const auth = useAuthStore()
+  auth.syncFromStorage()
 
-  if (auth.token && !auth.user) {
-    await auth.fetchUser()
+  if (to.meta.requiresGuest) {
+    if (auth.token) {
+      const me = await auth.fetchUser({ soft: true })
+      if (me) {
+        return next(auth.homePath)
+      }
+      auth.clearSession()
+    }
+  } else if (auth.token && !auth.user) {
+    await auth.fetchUser({ soft: true })
+  }
+
+  if (to.path.startsWith('/tecnico/instalaciones/')) {
+    void import('@/views/tecnico/TecnicoInstalacionEvidencias.vue')
+    void import('@/views/tecnico/TecnicoInstalar.vue')
+    void import('@/views/tecnico/TecnicoInstalacionInstalar.vue')
   }
 
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
+    auth.clearSession()
     return next('/login')
   }
 

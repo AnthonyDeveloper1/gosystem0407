@@ -22,6 +22,7 @@ class ActiveClientService
         private readonly MikrotikRouterPppoeService $mikrotik,
         private readonly ProportionalInvoiceService $proportionalInvoice,
         private readonly ClientOperationalCleanupService $cleanup,
+        private readonly InstallationSmartoltService $smartolt,
     ) {}
 
     public function index(array $filters = []): array
@@ -155,6 +156,48 @@ class ActiveClientService
         $client->load($this->detailRelations());
 
         return $this->formatDetail($client);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function smartoltDetail(Client $client, bool $refreshLive = false): array
+    {
+        $this->ensureActiveClient($client);
+
+        return $this->smartolt->detailForClient($client, $refreshLive);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function applyWifi(Client $client, User $user, array $input): array
+    {
+        $this->ensureActiveClient($client);
+        $client->load(['installations' => fn ($q) => $q->latest('id')->limit(1)]);
+        $installation = $client->installations->first();
+
+        if (! $installation) {
+            throw new RuntimeException('No hay instalación asociada a este cliente.');
+        }
+
+        return $this->smartolt->applyWifiFromRequest($installation, $input, $user);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function resyncSmartolt(Client $client): array
+    {
+        $this->ensureActiveClient($client);
+        $client->load(['installations' => fn ($q) => $q->latest('id')->limit(1)]);
+        $installation = $client->installations->first();
+
+        if (! $installation) {
+            throw new RuntimeException('No hay instalación asociada a este cliente.');
+        }
+
+        return $this->smartolt->resyncForInstallation($installation);
     }
 
     /**

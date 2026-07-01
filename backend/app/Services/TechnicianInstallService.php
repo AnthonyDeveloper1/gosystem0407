@@ -7,6 +7,7 @@ use App\Models\Client;
 use App\Models\Installation;
 use App\Models\User;
 use App\Support\OnuSerialNormalizer;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -18,6 +19,8 @@ class TechnicianInstallService
     public const FASE_ONU = 'onu';
 
     public const FASE_PREINSTALADA = 'preinstalada';
+
+    public const FASE_ACTIVADA = 'activada';
 
     public const FASE_COMPLETADA = 'completada';
 
@@ -38,15 +41,72 @@ class TechnicianInstallService
         $this->installations->assertCanAccessClient($client, $technician);
         $client->load(['installations' => fn ($q) => $q->latest('id')->limit(1)]);
         $installation = $client->installations->first();
+
+        if ($installation && $this->isMobileInstallClosed($client, $installation)) {
+            $installationFresh = $installation->fresh(['client']);
+
+            return [
+                'fase'           => self::FASE_COMPLETADA,
+                'path'           => $this->pathForFase($client->id, self::FASE_COMPLETADA),
+                'evidencias'     => $this->fieldEvidence->statusForClient($client),
+                'can_cambiar_onu'=> false,
+                'preinstalacion' => $this->buildPreinstalacionPayload($client, $installationFresh, fetchLiveRx: false),
+            ];
+        }
+
+        if ($installation) {
+            $sn = trim((string) ($installation->smartolt_sn ?? ''));
+            if ($sn !== '') {
+                $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                $installation = $installation->fresh();
+            }
+
+            if ($installation->smartolt_authorized_at === null) {
+                $this->reconcileGhostSmartoltLink($installation);
+                $installation = $installation->fresh();
+
+                if ($sn !== '') {
+                    $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                    $installation = $installation->fresh();
+                }
+            }
+        }
         $fase = $this->resolveFaseMovil($client, $installation);
 
+        $installationFresh = $installation?->fresh(['client']);
+
         return [
-            'fase'         => $fase,
-            'path'         => $this->pathForFase($client->id, $fase),
-            'evidencias'   => $this->fieldEvidence->statusForClient($client),
-            'preinstalacion' => $fase === self::FASE_PREINSTALADA || $fase === self::FASE_COMPLETADA
-                ? $this->buildPreinstalacionPayload($client, $installation?->fresh())
+            'fase'           => $fase,
+            'path'           => $this->pathForFase($client->id, $fase),
+            'evidencias'     => $this->fieldEvidence->statusForClient($client),
+            'can_cambiar_onu'=> $installationFresh
+                ? $this->smartolt->canUnlinkOnuPreinstalacion($installationFresh)
+                : false,
+            'preinstalacion' => in_array($fase, [self::FASE_PREINSTALADA, self::FASE_COMPLETADA], true)
+                ? $this->buildPreinstalacionPayload($client, $installationFresh, fetchLiveRx: false)
                 : null,
+        ];
+    }
+
+    /**
+     * Fase 2/3: quitar vínculo de ONU preinstalada para escanear otra (solo antes de finalizar).
+     *
+     * @return array<string, mixed>
+     */
+    public function desvincularOnuPreinstalacion(Client $client, User $technician): array
+    {
+        $this->installations->assertCanAccessClient($client, $technician);
+        $this->assertFieldEvidencesReady($client);
+
+        $installation = $this->requireInstallation($client)->load('client');
+        $result = $this->smartolt->unlinkOnuPreinstalacion($installation, $technician);
+        $this->resetMobileWizardPreinstalacion($installation->fresh(), $technician);
+
+        return [
+            'success'     => true,
+            'message'     => $result['message'],
+            'previous_sn' => $result['previous_sn'] ?? null,
+            'data'        => $this->faseMovil($client->fresh(), $technician),
         ];
     }
 
@@ -58,11 +118,13 @@ class TechnicianInstallService
         $this->installations->assertCanAccessClient($client, $technician);
 
         $scanned = OnuSerialNormalizer::extractFromScan($rawSn);
-        if ($scanned === '') {
+        if ($scanned === '' || ! OnuSerialNormalizer::isLikelyOnuSerial($scanned)) {
             throw new RuntimeException('Ingrese o escanee el número de serie de la ONU.');
         }
 
-        $onu = $this->smartoltPortal->findOnuBySn($scanned, true, true);
+        $scanned = OnuSerialNormalizer::primary($scanned);
+
+        $onu = $this->smartoltPortal->findOnuBySnForInstall($scanned, true);
         if ($onu === null) {
             return [
                 'found'         => false,
@@ -111,13 +173,13 @@ class TechnicianInstallService
         try {
             return $this->runPreinstalar($client, $technician, $rawSn);
         } catch (TechnicianInstallException $e) {
-            if ($recovery = $this->recoverPreinstalarIfAlreadyDone($client)) {
+            if ($recovery = $this->recoverPreinstalarIfAlreadyDone($client, $rawSn)) {
                 return $recovery;
             }
 
             throw $e;
         } catch (Throwable $e) {
-            if ($recovery = $this->recoverPreinstalarIfAlreadyDone($client)) {
+            if ($recovery = $this->recoverPreinstalarIfAlreadyDone($client, $rawSn)) {
                 return $recovery;
             }
 
@@ -128,11 +190,79 @@ class TechnicianInstallService
     }
 
     /**
+     * Sincroniza preinstalación desde SmartOLT (útil tras timeout o corte de red).
+     *
+     * @return array<string, mixed>
+     */
+    public function verificarPreinstalacion(Client $client, User $technician, ?string $rawSn = null, bool $pollRx = false): array
+    {
+        $this->installations->assertCanAccessClient($client, $technician);
+
+        $installation = $this->requireInstallation($client);
+        if ($installation->estado === 'completado') {
+            throw new RuntimeException('Esta instalación ya está completada.');
+        }
+
+        $sn = $this->resolveScannedSnForRecovery($installation, $rawSn);
+        if ($sn === '') {
+            throw new RuntimeException('Indique el serial de la ONU o escanéela antes de verificar.');
+        }
+
+        if ($installation->smartolt_authorized_at !== null && trim((string) $installation->smartolt_sn) !== '') {
+            if ($pollRx) {
+                $this->refreshRxReadings($installation, withPoll: true);
+                $installation = $installation->fresh();
+            }
+
+            $payload = $this->buildPreinstalacionPayload($client, $installation, fetchLiveRx: $pollRx);
+
+            return [
+                'success'   => true,
+                'message'   => 'ONU ya registrada. Puede continuar con la instalación.',
+                'data'      => $payload,
+                'recovered' => true,
+            ];
+        }
+
+        $synced = $this->attemptSyncPreinstalacionFromSmartolt($client, $installation, $sn, $technician);
+        $installation = $installation->fresh();
+
+        if (! $synced || $installation->smartolt_authorized_at === null || trim((string) $installation->smartolt_sn) === '') {
+            throw new RuntimeException(
+                'La ONU aún no aparece autorizada en SmartOLT para esta instalación. Revise el serial y la señal en la OLT.'
+            );
+        }
+
+        if ($pollRx) {
+            $this->refreshRxReadings($installation, withPoll: true);
+            $installation = $installation->fresh();
+        }
+
+        $preview = $this->previewOnu($client, $technician, $sn);
+        $this->saveMobileWizardMeta(
+            $installation,
+            $technician,
+            $sn,
+            is_array($preview) ? $preview : ['normalized_sn' => OnuSerialNormalizer::primary($sn)],
+            self::FASE_PREINSTALADA,
+        );
+
+        $payload = $this->buildPreinstalacionPayload($client, $installation->fresh(), fetchLiveRx: $pollRx);
+
+        return [
+            'success'   => true,
+            'message'   => 'ONU verificada en SmartOLT. Puede continuar con la instalación.',
+            'data'      => $payload,
+            'recovered' => true,
+        ];
+    }
+
+    /**
      * Fase 3: refrescar lectura de potencia y datos SmartOLT.
      *
      * @return array<string, mixed>
      */
-    public function estadoPreinstalacion(Client $client, User $technician): array
+    public function estadoPreinstalacion(Client $client, User $technician, bool $pollRx = false): array
     {
         $this->installations->assertCanAccessClient($client, $technician);
         $installation = $this->requireInstallation($client);
@@ -141,11 +271,19 @@ class TechnicianInstallService
             throw new RuntimeException('Aún no hay ONU vinculada. Escanee el serial primero.');
         }
 
-        $this->refreshRxReadings($installation);
+        $this->refreshRxReadings($installation, withPoll: $pollRx);
+
+        $payload = $this->buildPreinstalacionPayload($client, $installation->fresh(), fetchLiveRx: false);
+        $payload['rx_source'] = ($payload['rx_signal']['has_both_readings'] ?? false)
+            ? ($pollRx ? 'obtener_estado_poll' : 'obtener_estado_live')
+            : 'obtener_estado_escalado';
 
         return [
             'success' => true,
-            'data'    => $this->buildPreinstalacionPayload($client, $installation->fresh(), fetchLiveRx: false),
+            'message' => ($payload['rx_signal']['has_both_readings'] ?? false)
+                ? 'Potencia actualizada desde SmartOLT (Obtener estado).'
+                : 'Consulta enviada a SmartOLT. Si no hay lectura, espere unos segundos y pulse Actualizar de nuevo.',
+            'data'    => $payload,
         ];
     }
 
@@ -161,13 +299,13 @@ class TechnicianInstallService
         try {
             return $this->runFinalizar($client, $technician, $summary);
         } catch (TechnicianInstallException $e) {
-            if ($recovery = $this->recoverFinalizarIfAlreadyDone($client, $summary)) {
+            if ($recovery = $this->recoverFinalizarIfAlreadyDone($client, $technician, $summary)) {
                 return $recovery;
             }
 
             throw $e;
         } catch (Throwable $e) {
-            if ($recovery = $this->recoverFinalizarIfAlreadyDone($client, $summary)) {
+            if ($recovery = $this->recoverFinalizarIfAlreadyDone($client, $technician, $summary)) {
                 return $recovery;
             }
 
@@ -261,7 +399,20 @@ class TechnicianInstallService
         }
 
         $installation = $installation->fresh();
-        $this->refreshRxReadings($installation);
+
+        if ($installation->smartolt_authorized_at === null) {
+            $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+            $installation = $installation->fresh();
+        }
+
+        if ($installation->smartolt_authorized_at === null) {
+            throw new TechnicianInstallException(
+                'SmartOLT no devolvió confirmación de autorización. Pulse «Verificar estado» o espere unos segundos.',
+                'autorizar',
+            );
+        }
+
+        // Persistir fase en BD en cuanto SmartOLT autoriza (recuperación móvil si corta la red).
         $this->saveMobileWizardMeta(
             $installation->fresh(),
             $technician,
@@ -270,12 +421,18 @@ class TechnicianInstallService
             self::FASE_PREINSTALADA,
         );
 
-        $payload = $this->buildPreinstalacionPayload($client, $installation->fresh());
+        // La potencia óptica se lee en fase 3 (evita timeout en móvil con datos lentos).
+        $payload = $this->buildPreinstalacionPayload(
+            $client,
+            $installation->fresh(),
+            fetchLiveRx: false,
+        );
 
         return [
-            'success' => true,
-            'message' => 'ONU registrada en SmartOLT. Verifique la potencia óptica antes de terminar.',
-            'data'    => $payload,
+            'success'  => true,
+            'message'  => 'ONU registrada en SmartOLT. Continúe en la fase 3 para verificar potencia.',
+            'data'     => $payload,
+            'recovered'=> false,
         ];
     }
 
@@ -295,6 +452,16 @@ class TechnicianInstallService
                 'installations' => fn ($q) => $q->latest('id')->limit(1),
             ]));
 
+            if ($this->isServiceActivated($client, $installation)) {
+                return [
+                    'success' => true,
+                    'message' => 'La instalación ya estaba completada.',
+                    'data'    => $detail,
+                    'summary' => $summary,
+                    'fase'    => self::FASE_COMPLETADA,
+                ];
+            }
+
             return [
                 'success' => true,
                 'message' => 'La instalación ya estaba completada.',
@@ -311,9 +478,18 @@ class TechnicianInstallService
         $this->ensurePppoeCredentials($client);
         $client = $client->fresh(['router', 'pppoePlan', 'ipPoolAddress']);
 
-        $this->refreshRxReadings($installation);
-        $installation = $installation->fresh();
         $rxSignal = $this->buildRxPayloadFromInstallation($installation);
+        if (! ($rxSignal['has_both_readings'] ?? false) || ! $this->installationRxFresh($installation)) {
+            $this->refreshRxReadings($installation, withPoll: false);
+            $installation = $installation->fresh();
+            $rxSignal = $this->buildRxPayloadFromInstallation($installation);
+        }
+
+        if (! ($rxSignal['has_both_readings'] ?? false)) {
+            $this->refreshRxReadings($installation, withPoll: true);
+            $installation = $installation->fresh();
+            $rxSignal = $this->buildRxPayloadFromInstallation($installation);
+        }
 
         if (! ($rxSignal['has_both_readings'] ?? false)) {
             $this->fail(
@@ -357,7 +533,7 @@ class TechnicianInstallService
         }
 
         $installation = $installation->fresh(['client.router', 'client.pppoePlan']);
-        $provisionResult = $this->provisioning->provisionInstallation($installation, $technician, true);
+        $provisionResult = $this->provisioning->provisionInstallation($installation, $technician, true, skipMikrotik: true);
         $provisionSummary = $provisionResult['data']['steps_summary'] ?? [];
 
         foreach ($provisionSummary as $subStep) {
@@ -406,15 +582,14 @@ class TechnicianInstallService
         }
 
         $this->markStep($summary, 'activar', true, 'Cliente activo con servicio.');
-        $this->saveMobileWizardMeta($installation->fresh(), $technician, (string) $installation->smartolt_sn, [
-            'normalized_sn' => $installation->smartolt_sn,
-        ], self::FASE_COMPLETADA);
+        $this->markMobileInstallCompleted($installation->fresh(), $technician);
 
         return [
             'success' => true,
-            'message' => 'Instalación realizada correctamente. El cliente ya tiene servicio activo.',
+            'message' => 'Instalación realizada correctamente. El servicio está activo.',
             'data'    => $detail,
             'summary' => $summary,
+            'fase'    => self::FASE_COMPLETADA,
         ];
     }
 
@@ -439,7 +614,7 @@ class TechnicianInstallService
 
     private function resolveFaseMovil(Client $client, ?Installation $installation): string
     {
-        if (! $installation || $installation->estado === 'completado') {
+        if ($this->isMobileInstallClosed($client, $installation)) {
             return self::FASE_COMPLETADA;
         }
 
@@ -448,13 +623,51 @@ class TechnicianInstallService
             return self::FASE_EVIDENCIAS;
         }
 
-        if ($installation->smartolt_authorized_at !== null
-            && trim((string) ($installation->smartolt_sn ?? '')) !== ''
+        if (! $installation
+            || $installation->smartolt_authorized_at === null
+            || trim((string) ($installation->smartolt_sn ?? '')) === ''
         ) {
-            return self::FASE_PREINSTALADA;
+            return self::FASE_ONU;
         }
 
-        return self::FASE_ONU;
+        return self::FASE_PREINSTALADA;
+    }
+
+    private function isServiceActivated(Client $client, Installation $installation): bool
+    {
+        return $client->estado === 'activo' && $installation->estado === 'completado';
+    }
+
+    private function isMobileInstallClosed(Client $client, ?Installation $installation): bool
+    {
+        if (! $installation) {
+            return true;
+        }
+
+        if ($installation->estado === 'completado') {
+            return true;
+        }
+
+        if ($this->isServiceActivated($client, $installation)) {
+            return true;
+        }
+
+        $wizard = $installation->wizard_data['instalacion_movil'] ?? [];
+        if (! empty($wizard['cerrada_at'])) {
+            return true;
+        }
+
+        if (! empty($wizard['activada_at'])
+            && in_array($wizard['fase'] ?? '', [self::FASE_ACTIVADA, self::FASE_COMPLETADA], true)
+        ) {
+            return true;
+        }
+
+        if ($installation->estado === 'completado' && empty($wizard['fase'])) {
+            return true;
+        }
+
+        return false;
     }
 
     private function pathForFase(int $clientId, string $fase): string
@@ -467,57 +680,153 @@ class TechnicianInstallService
         };
     }
 
-    private function refreshRxReadings(Installation $installation): void
+    private function markMobileInstallCompleted(Installation $installation, User $technician): void
+    {
+        $wizard = $installation->wizard_data ?? [];
+        $wizard['instalacion_movil'] = array_merge($wizard['instalacion_movil'] ?? [], [
+            'fase'           => self::FASE_COMPLETADA,
+            'activada_at'    => $wizard['instalacion_movil']['activada_at'] ?? now()->toIso8601String(),
+            'cerrada_at'     => now()->toIso8601String(),
+            'cerrada_por_id' => $technician->id,
+            'cerrada_por'    => $technician->name,
+            'completada_at'  => now()->toIso8601String(),
+        ]);
+
+        $installation->update(['wizard_data' => $wizard]);
+    }
+
+    private function refreshRxReadings(Installation $installation, bool $withPoll = false): void
     {
         $sn = trim((string) ($installation->smartolt_sn ?? ''));
-        if ($sn === '') {
+        if ($sn === '' || $installation->smartolt_authorized_at === null) {
             return;
         }
 
         try {
-            $onu = $this->resolveOnuForRxReading($installation);
-            if ($onu === null) {
+            $config = $this->smartoltSettings->getProvisioningConfig();
+            $externalId = $this->resolveOnuExternalId($installation);
+            $oltId = (string) ($installation->smartolt_olt_id ?? '');
+            $board = (string) ($installation->smartolt_board ?? '');
+            $port = (string) ($installation->smartolt_port ?? '');
+            $pollAttempts = max(2, min(6, (int) ($config['rx_poll_attempts'] ?? 4)));
+            $pollDelaySeconds = max(2, (int) ($config['rx_poll_delay_seconds'] ?? 4));
+
+            $onu = $this->smartoltPortal->fetchOnuRxForInstallation(
+                $sn,
+                $externalId,
+                $oltId,
+                $board,
+                $port,
+                usePoll: $withPoll,
+                pollAttempts: $withPoll ? $pollAttempts : 2,
+                pollDelaySeconds: $withPoll ? $pollDelaySeconds : 2,
+            );
+
+            if ($onu !== null) {
+                $this->persistRxFromOnu($installation, $onu);
+            }
+
+            if ($withPoll) {
                 return;
             }
 
-            $rxSignal = $this->smartoltPortal->resolveDualRxForOnu($onu);
-            $updates = [];
-            if (($rxSignal['onu']['dbm'] ?? null) !== null) {
-                $updates['rx_onu_dbm'] = $rxSignal['onu']['dbm'];
+            $rxSignal = $this->smartoltPortal->resolveDualRxForOnu($onu ?? []);
+            if ($rxSignal['has_both_readings'] ?? false) {
+                return;
             }
-            if (($rxSignal['olt']['dbm'] ?? null) !== null) {
-                $updates['rx_olt_dbm'] = $rxSignal['olt']['dbm'];
+
+            $polled = $this->smartoltPortal->fetchOnuRxForInstallation(
+                $sn,
+                $externalId,
+                $oltId,
+                $board,
+                $port,
+                usePoll: true,
+                pollAttempts: 2,
+                pollDelaySeconds: 2,
+            );
+
+            if ($polled !== null) {
+                $this->persistRxFromOnu($installation, $polled);
             }
-            if ($updates !== []) {
-                $installation->update($updates);
-            }
-        } catch (\Throwable) {
-            // SmartOLT puede fallar o limitar; conservar lecturas ya guardadas.
+        } catch (\Throwable $e) {
+            Log::warning('SmartOLT RX refresh failed', [
+                'installation_id' => $installation->id,
+                'client_id'       => $installation->client_id,
+                'sn'              => $sn,
+                'message'         => $e->getMessage(),
+            ]);
         }
     }
 
     /**
-     * @return array<string, mixed>|null
+     * @param  array<string, mixed>  $onu
      */
-    private function resolveOnuForRxReading(Installation $installation): ?array
+    private function persistRxFromOnu(Installation $installation, array $onu): void
+    {
+        $rxSignal = $this->smartoltPortal->resolveDualRxForOnu($onu);
+        $updates = [];
+        if (($rxSignal['onu']['dbm'] ?? null) !== null) {
+            $updates['rx_onu_dbm'] = $rxSignal['onu']['dbm'];
+        }
+        if (($rxSignal['olt']['dbm'] ?? null) !== null) {
+            $updates['rx_olt_dbm'] = $rxSignal['olt']['dbm'];
+        }
+        if ($updates !== []) {
+            $installation->update($updates);
+        }
+    }
+
+    private function installationRxFresh(Installation $installation): bool
+    {
+        if ($installation->rx_onu_dbm === null || $installation->rx_olt_dbm === null) {
+            return false;
+        }
+
+        $updatedAt = $installation->updated_at;
+        if ($updatedAt === null) {
+            return false;
+        }
+
+        return $updatedAt->greaterThan(now()->subMinutes(5));
+    }
+
+    /** @deprecated Use refreshRxReadings() */
+    private function refreshRxReadingsQuick(Installation $installation): void
+    {
+        $this->refreshRxReadings($installation, withPoll: false);
+    }
+
+    private function resolveOnuExternalId(Installation $installation): string
+    {
+        $stored = preg_replace('/[^A-Za-z0-9]/', '', trim((string) ($installation->smartolt_onu_external_id ?? ''))) ?? '';
+
+        if ($stored !== '') {
+            return strtoupper($stored);
+        }
+
+        return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', trim((string) ($installation->smartolt_sn ?? ''))) ?? '');
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     * @deprecated Use SmartoltPortalService::fetchOnuRxForInstallation()
+     */
+    private function resolveOnuForRxReading(Installation $installation, bool $forceLive = false): ?array
     {
         $sn = trim((string) ($installation->smartolt_sn ?? ''));
         if ($sn === '' || $installation->smartolt_authorized_at === null) {
             return null;
         }
 
-        $oltId = trim((string) ($installation->smartolt_olt_id ?? ''));
-        $board = trim((string) ($installation->smartolt_board ?? ''));
-        $port = trim((string) ($installation->smartolt_port ?? ''));
-
-        if ($oltId !== '' && $board !== '' && $port !== '') {
-            $live = $this->smartoltPortal->findAuthorizedOnuLiveByPon($sn, $oltId, $board, $port);
-            if ($live !== null) {
-                return $live;
-            }
-        }
-
-        return $this->smartoltPortal->findConfiguredOnuBySn($sn, false);
+        return $this->smartoltPortal->fetchOnuRxForInstallation(
+            $sn,
+            $this->resolveOnuExternalId($installation),
+            (string) ($installation->smartolt_olt_id ?? ''),
+            (string) ($installation->smartolt_board ?? ''),
+            (string) ($installation->smartolt_port ?? ''),
+            usePoll: $forceLive,
+        );
     }
 
     /**
@@ -533,9 +842,16 @@ class TechnicianInstallService
         $sn = trim((string) ($installation->smartolt_sn ?? ''));
         $rxSignal = $this->emptyRxPayload();
 
-        if ($fetchLiveRx && $sn !== '') {
+        if ($fetchLiveRx && $sn !== '' && $installation->smartolt_authorized_at !== null) {
             try {
-                $onu = $this->resolveOnuForRxReading($installation);
+                $onu = $this->smartoltPortal->fetchOnuRxForInstallation(
+                    $sn,
+                    $this->resolveOnuExternalId($installation),
+                    (string) ($installation->smartolt_olt_id ?? ''),
+                    (string) ($installation->smartolt_board ?? ''),
+                    (string) ($installation->smartolt_port ?? ''),
+                    usePoll: false,
+                );
                 if ($onu !== null) {
                     $rxSignal = $this->smartoltPortal->resolveDualRxForOnu($onu);
                 }
@@ -568,6 +884,7 @@ class TechnicianInstallService
             ],
             'rx_signal'          => $rxSignal,
             'can_finalize'       => ($rxSignal['has_both_readings'] ?? false) && ($rxSignal['ok'] ?? false),
+            'can_cambiar_onu'    => $this->smartolt->canUnlinkOnuPreinstalacion($installation),
             'fase'               => $this->resolveFaseMovil($client, $installation),
         ];
     }
@@ -802,14 +1119,27 @@ class TechnicianInstallService
         $currentSn = strtoupper(trim((string) ($installation->smartolt_sn ?? '')));
 
         if ($currentSn !== '' && OnuSerialNormalizer::matches($currentSn, $canonicalSn)) {
+            if ($this->smartoltPortal->findConfiguredOnuBySn($canonicalSn, true) !== null) {
+                if ($installation->smartolt_authorized_at === null) {
+                    $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                }
+
+                return;
+            }
+
             if ($this->smartoltPortal->findPendingOnuBySn($canonicalSn, true) !== null) {
-                $installation->update([
-                    'smartolt_status'                 => 'pendiente',
-                    'smartolt_authorized_at'          => null,
-                    'smartolt_authorization_response' => null,
-                ]);
+                if ($installation->smartolt_authorized_at === null) {
+                    $installation->update([
+                        'smartolt_status'                 => 'pendiente',
+                        'smartolt_authorized_at'          => null,
+                        'smartolt_authorization_response' => null,
+                    ]);
+                } elseif (! $this->syncSmartoltAuthorizationIfAlreadyDone($installation->fresh())) {
+                    // Caché pendiente obsoleta: no borrar autorización local.
+                }
             } elseif ($installation->smartolt_authorized_at === null) {
-                $this->smartolt->retryNetworkAssignment($installation);
+                $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                $this->smartolt->retryNetworkAssignment($installation->fresh());
             }
 
             return;
@@ -819,7 +1149,9 @@ class TechnicianInstallService
             && $currentSn !== ''
             && ! OnuSerialNormalizer::matches($currentSn, $canonicalSn)
         ) {
-            throw new RuntimeException('La instalación ya tiene otra ONU autorizada. Contacte a oficina.');
+            throw new RuntimeException(
+                'La instalación ya tiene otra ONU vinculada. Desvincúlela en fase 2 o 3 antes de escanear otra.'
+            );
         }
 
         $result = $this->smartolt->linkOnu($installation, [
@@ -841,6 +1173,25 @@ class TechnicianInstallService
     /**
      * @param  array<string, mixed>  $preview
      */
+    private function resetMobileWizardPreinstalacion(Installation $installation, User $technician): void
+    {
+        $wizard = $installation->wizard_data ?? [];
+        $wizard['instalacion_movil'] = array_merge($wizard['instalacion_movil'] ?? [], [
+            'fase'                => self::FASE_ONU,
+            'scanned_sn'          => null,
+            'normalized_sn'       => null,
+            'preinstalada_at'     => null,
+            'desvinculada_at'     => now()->toIso8601String(),
+            'desvinculada_por_id' => $technician->id,
+            'desvinculada_por'    => $technician->name,
+        ]);
+
+        $installation->update(['wizard_data' => $wizard]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $preview
+     */
     private function saveMobileWizardMeta(
         Installation $installation,
         User $technician,
@@ -857,6 +1208,9 @@ class TechnicianInstallService
             'actor_id'      => $technician->id,
             'actor_name'    => $technician->name,
             'preinstalada_at' => $fase === self::FASE_PREINSTALADA ? now()->toIso8601String() : ($wizard['instalacion_movil']['preinstalada_at'] ?? null),
+            'activada_at'     => in_array($fase, [self::FASE_ACTIVADA, self::FASE_COMPLETADA], true)
+                ? ($wizard['instalacion_movil']['activada_at'] ?? now()->toIso8601String())
+                : ($wizard['instalacion_movil']['activada_at'] ?? null),
             'completada_at' => $fase === self::FASE_COMPLETADA ? now()->toIso8601String() : ($wizard['instalacion_movil']['completada_at'] ?? null),
         ]);
 
@@ -880,37 +1234,112 @@ class TechnicianInstallService
     /**
      * @return array<string, mixed>|null
      */
-    private function recoverPreinstalarIfAlreadyDone(Client $client): ?array
+    private function recoverPreinstalarIfAlreadyDone(Client $client, ?string $rawSn = null): ?array
     {
         try {
             $installation = $this->requireInstallation($client)->fresh();
+            $sn = $this->resolveScannedSnForRecovery($installation, $rawSn);
+
+            if ($installation->smartolt_authorized_at === null || trim((string) $installation->smartolt_sn) === '') {
+                if ($sn === '' || ! $this->attemptSyncPreinstalacionFromSmartolt($client, $installation, $sn)) {
+                    return null;
+                }
+                $installation = $installation->fresh();
+            } else {
+                $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                $installation = $installation->fresh();
+            }
+
             if ($installation->smartolt_authorized_at === null || trim((string) $installation->smartolt_sn) === '') {
                 return null;
             }
 
-            $payload = $this->buildPreinstalacionPayload($client, $installation);
+            $payload = $this->buildPreinstalacionPayload(
+                $client,
+                $installation->fresh(),
+                fetchLiveRx: false,
+            );
 
             return [
-                'success' => true,
-                'message' => 'ONU registrada en SmartOLT (estado verificado en servidor).',
-                'data'    => $payload,
+                'success'   => true,
+                'message'   => 'ONU registrada en SmartOLT (estado verificado en servidor).',
+                'data'      => $payload,
+                'recovered' => true,
             ];
         } catch (\Throwable) {
             return null;
         }
     }
 
+    private function resolveScannedSnForRecovery(Installation $installation, ?string $rawSn = null): string
+    {
+        $fromInput = OnuSerialNormalizer::extractFromScan((string) ($rawSn ?? ''));
+        if ($fromInput !== '') {
+            return $fromInput;
+        }
+
+        $fromInstallation = trim((string) ($installation->smartolt_sn ?? ''));
+        if ($fromInstallation !== '') {
+            return $fromInstallation;
+        }
+
+        $wizard = is_array($installation->wizard_data) ? $installation->wizard_data : [];
+        $mobile = is_array($wizard['instalacion_movil'] ?? null) ? $wizard['instalacion_movil'] : [];
+
+        foreach (['normalized_sn', 'scanned_sn'] as $key) {
+            $candidate = OnuSerialNormalizer::extractFromScan((string) ($mobile[$key] ?? ''));
+            if ($candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return '';
+    }
+
+    private function attemptSyncPreinstalacionFromSmartolt(
+        Client $client,
+        Installation $installation,
+        string $rawSn,
+        ?User $technician = null,
+    ): bool {
+        $scanned = OnuSerialNormalizer::extractFromScan($rawSn);
+        if ($scanned === '') {
+            return false;
+        }
+
+        $onu = $this->smartoltPortal->findOnuBySnForInstall($scanned, true);
+        if ($onu === null) {
+            $this->reconcileGhostSmartoltLink($installation->fresh());
+
+            return false;
+        }
+
+        if ($technician !== null) {
+            $this->ensureInstallationStarted($client, $installation, $technician);
+        }
+
+        try {
+            $this->ensureOnuLinked($installation->fresh(), $onu, $scanned);
+        } catch (RuntimeException) {
+            // Si ya está vinculada con otro estado, intentar solo sincronizar autorización.
+        }
+
+        return $this->syncSmartoltAuthorizationIfAlreadyDone($installation->fresh());
+    }
+
     /**
      * @param  array<int, array<string, mixed>>  $summary
      * @return array<string, mixed>|null
      */
-    private function recoverFinalizarIfAlreadyDone(Client $client, array $summary): ?array
+    private function recoverFinalizarIfAlreadyDone(Client $client, User $technician, array $summary): ?array
     {
         try {
             $installation = $client->installations()->latest('id')->first();
             if (! $installation || $installation->estado !== 'completado') {
                 return null;
             }
+
+            $this->ensureMobileWizardClosed($installation, $technician);
 
             $detail = $this->installations->show($client->fresh([
                 'router', 'pppoePlan', 'ipPoolAddress',
@@ -930,10 +1359,21 @@ class TechnicianInstallService
                 'message' => 'La instalación ya estaba completada (verificado en servidor).',
                 'data'    => $detail,
                 'summary' => $summary,
+                'fase'    => self::FASE_COMPLETADA,
             ];
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    private function ensureMobileWizardClosed(Installation $installation, User $technician): void
+    {
+        $wizard = $installation->wizard_data['instalacion_movil'] ?? [];
+        if (! empty($wizard['cerrada_at']) && ($wizard['fase'] ?? '') === self::FASE_COMPLETADA) {
+            return;
+        }
+
+        $this->markMobileInstallCompleted($installation->fresh(), $technician);
     }
 
     private function syncSmartoltAuthorizationIfAlreadyDone(Installation $installation): bool
@@ -943,19 +1383,30 @@ class TechnicianInstallService
             return false;
         }
 
-        if ($this->smartoltPortal->findPendingOnuBySn($sn, true) !== null) {
-            return false;
-        }
+        $oltId = (string) ($installation->smartolt_olt_id ?? '');
+        $board = (string) ($installation->smartolt_board ?? '');
+        $port = (string) ($installation->smartolt_port ?? '');
 
-        if ($installation->smartolt_authorized_at !== null
-            && $this->smartoltPortal->findConfiguredOnuBySn($sn, true) !== null
-        ) {
-            return true;
-        }
+        $configured = $this->smartoltPortal->findConfiguredOnuBySnLive($sn, $oltId, $board, $port);
 
-        $configured = $this->smartoltPortal->findConfiguredOnuBySn($sn, true);
         if ($configured === null) {
+            if ($installation->smartolt_authorized_at !== null) {
+                return true;
+            }
+
+            if ($this->smartoltPortal->findPendingOnuBySn($sn, true) !== null) {
+                return false;
+            }
+
+            if ($installation->smartolt_authorized_at === null) {
+                $this->reconcileGhostSmartoltLink($installation->fresh());
+            }
+
             return false;
+        }
+
+        if ($installation->smartolt_authorized_at !== null) {
+            return true;
         }
 
         $authorizedAt = now();
@@ -970,18 +1421,68 @@ class TechnicianInstallService
 
         $installation->update([
             'smartolt_status'                 => 'authorized',
-            'smartolt_authorized_at'          => $installation->smartolt_authorized_at ?? $authorizedAt,
-            'smartolt_onu_external_id'        => preg_replace('/[^A-Za-z0-9]/', '', $sn),
+            'smartolt_authorized_at'          => $authorizedAt,
+            'smartolt_onu_external_id'        => preg_replace(
+                '/[^A-Za-z0-9]/',
+                '',
+                (string) ($configured['id'] ?? $configured['external_id'] ?? $sn)
+            ),
+            'smartolt_olt_id'                 => $installation->smartolt_olt_id ?: (string) ($configured['olt_id'] ?? ''),
+            'smartolt_olt_name'               => $installation->smartolt_olt_name ?: ($configured['olt'] ?? $configured['olt_name'] ?? null),
+            'smartolt_board'                  => $installation->smartolt_board ?: (string) ($configured['board'] ?? ''),
+            'smartolt_port'                   => $installation->smartolt_port ?: (string) ($configured['port'] ?? ''),
+            'smartolt_pon_type'               => $installation->smartolt_pon_type ?: strtolower((string) ($configured['pon_type'] ?? 'gpon')),
+            'smartolt_onu_type'               => $installation->smartolt_onu_type ?: ($configured['onu_type'] ?? null),
             'smartolt_authorization_response' => array_merge(
                 is_array($installation->smartolt_authorization_response) ? $installation->smartolt_authorization_response : [],
                 [
-                    'message'   => 'ONU autorizada en SmartOLT. Estado sincronizado tras verificación.',
-                    'source'    => 'configured_sync',
+                    'message'   => 'ONU autorizada en SmartOLT. Estado sincronizado tras verificación en vivo.',
+                    'source'    => $configured['lookup_source'] ?? 'configured_live',
                     'synced_at' => now()->toIso8601String(),
                 ],
             ),
         ]);
 
         return true;
+    }
+
+    /**
+     * Si GO Systems cree que hay ONU autorizada pero SmartOLT en vivo no la tiene, limpia el vínculo local.
+     */
+    private function reconcileGhostSmartoltLink(Installation $installation): bool
+    {
+        $installation->loadMissing('client');
+        if ($this->isMobileInstallClosed($installation->client, $installation)) {
+            return false;
+        }
+
+        $sn = trim((string) ($installation->smartolt_sn ?? ''));
+        if ($sn === '' && $installation->smartolt_authorized_at === null) {
+            return false;
+        }
+
+        if ($this->smartoltPortal->findPendingOnuBySn($sn, true) !== null) {
+            if ($installation->smartolt_authorized_at !== null) {
+                return false;
+            }
+
+            return false;
+        }
+
+        $present = $this->smartoltPortal->isOnuPresentInSmartoltLive(
+            $sn,
+            (string) ($installation->smartolt_olt_id ?? ''),
+            (string) ($installation->smartolt_board ?? ''),
+            (string) ($installation->smartolt_port ?? ''),
+        );
+
+        if ($present) {
+            return false;
+        }
+
+        return $this->smartolt->clearGhostSmartoltLink(
+            $installation->fresh(),
+            'La ONU no aparece en SmartOLT en vivo. Se limpió el vínculo local en GO Systems.',
+        );
     }
 }

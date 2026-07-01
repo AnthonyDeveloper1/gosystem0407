@@ -17,9 +17,6 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/**
- * Tras un error de red, verifica si la instalación ya quedó completada en servidor.
- */
 export async function verifyInstallationCompleted(clientId) {
   try {
     const { data: body } = await tecnicoInstalacion.fase(clientId)
@@ -42,10 +39,18 @@ export async function verifyInstallationCompleted(clientId) {
   }
 }
 
-/**
- * Tras timeout en preinstalar, verifica si la ONU ya quedó autorizada.
- */
-export async function verifyPreinstalacionReady(clientId) {
+function buildPreinstaladaPayload(clientId, payload, preinstalacion = null) {
+  return {
+    ready: true,
+    payload: {
+      fase: payload?.fase ?? 'preinstalada',
+      path: payload?.path ?? `/tecnico/instalaciones/${clientId}/instalar`,
+      preinstalacion: preinstalacion ?? payload?.preinstalacion ?? null,
+    },
+  }
+}
+
+export async function checkPreinstalacionReadyFast(clientId) {
   try {
     const { data: body } = await tecnicoInstalacion.fase(clientId)
     const payload = body?.data ?? body
@@ -53,15 +58,71 @@ export async function verifyPreinstalacionReady(clientId) {
       || payload?.fase === 'completada'
       || Boolean(payload?.preinstalacion?.ready)
 
-    return { ready, payload }
+    if (!ready) {
+      return { ready: false, payload }
+    }
+
+    return buildPreinstaladaPayload(clientId, payload)
   } catch {
     return { ready: false }
   }
 }
 
-/**
- * Tras error al marcar evidencias, verifica si el servidor ya las registró.
- */
+export async function verifyPreinstalacionReady(clientId, sn = null, cachedFasePayload = null) {
+  if (cachedFasePayload) {
+    const ready = cachedFasePayload.fase === 'preinstalada'
+      || cachedFasePayload.fase === 'completada'
+      || Boolean(cachedFasePayload.preinstalacion?.ready)
+
+    if (ready) {
+      return buildPreinstaladaPayload(clientId, cachedFasePayload)
+    }
+  }
+
+  const fast = await checkPreinstalacionReadyFast(clientId)
+  if (fast.ready) {
+    return fast
+  }
+
+  try {
+    const { data: clientRes } = await installationsApi.show(clientId)
+    const client = clientRes?.data ?? clientRes
+    const smartolt = client?.installation?.smartolt ?? {}
+    if (smartolt.authorized && smartolt.sn) {
+      return buildPreinstaladaPayload(clientId, cachedFasePayload ?? { fase: 'preinstalada' }, {
+        ready: true,
+        smartolt_sn: smartolt.sn,
+        smartolt_authorized: true,
+        onu: {
+          sn: smartolt.sn,
+          onu_type: smartolt.onu_type,
+          olt_id: smartolt.olt_id,
+          olt: smartolt.olt_name,
+          board: smartolt.board,
+          port: smartolt.port,
+        },
+      })
+    }
+  } catch {
+    // continuar
+  }
+
+  if (cachedFasePayload?.fase === 'completada') {
+    return { ready: false, payload: cachedFasePayload }
+  }
+
+  try {
+    const { data: res } = await tecnicoInstalacion.verificarPreinstalacion(clientId, sn, { pollRx: false })
+    if (res?.success && res?.data) {
+      return buildPreinstaladaPayload(clientId, { fase: 'preinstalada' }, res.data)
+    }
+  } catch {
+    // último intento
+  }
+
+  return checkPreinstalacionReadyFast(clientId)
+}
+
 export async function verifyEvidenciasReady(clientId) {
   try {
     const { data: body } = await tecnicoInstalacion.evidenciasStatus(clientId)
@@ -72,13 +133,10 @@ export async function verifyEvidenciasReady(clientId) {
   }
 }
 
-/**
- * Reintenta verificación con esperas breves (útil con datos móviles lentos).
- */
 export async function pollUntil(checkFn, { attempts = 3, delayMs = 2000 } = {}) {
   for (let i = 0; i < attempts; i += 1) {
     const result = await checkFn()
-    if (result) return result
+    if (result?.ready || result) return result
     if (i < attempts - 1) {
       await sleep(delayMs)
     }

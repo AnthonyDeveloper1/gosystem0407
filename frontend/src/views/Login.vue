@@ -1,17 +1,24 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import peruFlag from '@/assets/peru-flag.svg'
 
-const router   = useRouter()
-const auth     = useAuthStore()
+const router = useRouter()
+const auth = useAuthStore()
 
 const form = reactive({ login: '', password: '' })
-const loading      = ref(false)
-const errorMsg     = ref('')
+const loading = ref(false)
+const errorMsg = ref('')
 const showPassword = ref(false)
-const rememberMe   = ref(false)
+const rememberMe = ref(false)
+
+onMounted(() => {
+  auth.syncFromStorage()
+  if (!auth.token) {
+    auth.clearSession()
+  }
+})
 
 function normalizeLoginInput(raw) {
   const value = String(raw ?? '').replace(/\s+/g, '')

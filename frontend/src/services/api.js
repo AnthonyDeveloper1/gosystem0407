@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { clearAuthStorage } from '@/utils/authStorage'
 
 const envBaseUrl = import.meta.env.VITE_API_URL
 const baseURL = envBaseUrl && envBaseUrl.trim() !== ''
@@ -36,15 +37,14 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem('token')
-      sessionStorage.removeItem('token')
-      // Redirect only if not already on login page
+      clearAuthStorage()
+
       if (!window.location.pathname.includes('/login')) {
         window.location.href = '/login'
       }
     }
     return Promise.reject(error)
-  }
+  },
 )
 
 export default api

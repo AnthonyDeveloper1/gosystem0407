@@ -36,8 +36,8 @@ onMounted(() => {
       <Topbar @toggle-sidebar="sidebarOpen = !sidebarOpen" />
       <main class="isp-shell__content">
         <RouterView v-slot="{ Component }">
-          <Transition name="page" mode="out-in">
-            <component :is="Component" />
+          <Transition name="page">
+            <component :is="Component" :key="route.path" />
           </Transition>
         </RouterView>
       </main>

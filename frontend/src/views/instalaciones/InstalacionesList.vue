@@ -248,10 +248,16 @@ function getMenuSections(row) {
   }
 
   if (['En camino', 'En proceso', 'Observado'].includes(e)) {
-    return [{
-      title: 'Gestión',
-      items: [menuItem('ficha', 'Ficha', 'ficha')],
-    }]
+    return [
+      {
+        title: 'Gestión',
+        items: [menuItem('ficha', 'Ficha', 'ficha')],
+      },
+      {
+        title: 'Peligro',
+        items: [menuItem('eliminar', 'Eliminar', 'eliminar')],
+      },
+    ]
   }
 
   if (e === 'Instalada' || e === 'Completada') {
@@ -716,8 +722,9 @@ async function confirmAdminPurge() {
   error.value = ''
   try {
     const row = modal.value.row
+    const installationId = row.installation?.id ?? row.installation_id ?? null
     await installationsApi.eliminarConCliente({
-      installationId: row.installation?.id,
+      installationId,
       clientId: row.id,
     })
     closeModal()

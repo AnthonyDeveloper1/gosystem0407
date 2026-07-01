@@ -57,6 +57,15 @@ class Installation extends Model
         'smartolt_status',
         'smartolt_authorized_at',
         'smartolt_authorization_response',
+        'smartolt_onu_external_id',
+        'smartolt_tr069_status',
+        'smartolt_tr069_provisioned_at',
+        'smartolt_wan_pppoe_status',
+        'smartolt_provisioning_response',
+        'ssid_wifi',
+        'clave_wifi',
+        'wifi_status',
+        'wifi_applied_at',
     ];
 
     protected function casts(): array
@@ -69,6 +78,9 @@ class Installation extends Model
             'finalized_at'                    => 'datetime',
             'smartolt_authorized_at'          => 'datetime',
             'smartolt_authorization_response' => 'array',
+            'smartolt_tr069_provisioned_at'   => 'datetime',
+            'smartolt_provisioning_response'  => 'array',
+            'wifi_applied_at'                 => 'datetime',
             'evidencias_campo_at'             => 'datetime',
             'rx_onu_dbm'                      => 'decimal:2',
             'rx_olt_dbm'                      => 'decimal:2',

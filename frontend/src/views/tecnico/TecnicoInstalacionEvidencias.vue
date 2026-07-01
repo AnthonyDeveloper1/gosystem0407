@@ -21,6 +21,7 @@ const router = useRouter()
 const clientId = computed(() => route.params.id)
 const loading = ref(true)
 const saving = ref(false)
+const savingPhase = ref('')
 const error = ref('')
 const client = ref(null)
 const evidenciasStatus = ref(null)
@@ -35,7 +36,12 @@ const lat = ref('')
 const lng = ref('')
 const ubicacionConfirmada = ref(false)
 
-const clientLabel = computed(() => client.value?.codigo || client.value?.documento || '')
+const clientLabel = computed(() => client.value?.codigo || client.value?.documento || `Cliente #${clientId.value}`)
+const pageTitle = computed(() => (
+  loading.value && !client.value
+    ? 'Cargando evidencias…'
+    : `Evidencias — ${clientLabel.value}`
+))
 
 const checks = computed(() => evidenciasStatus.value?.checks ?? {})
 const hasCoords = computed(() => Boolean(lat.value && lng.value))
@@ -45,28 +51,9 @@ const canContinue = computed(() => {
   return fachadaOk && ctoOk && hasCoords.value && ubicacionConfirmada.value
 })
 
-async function loadCapabilities() {
-  try {
-    const { data } = await clientEvidenceApi.capabilities()
-    gdAvailable.value = data.data?.available ?? true
-  } catch {
-    gdAvailable.value = true
-  }
-}
-
-async function loadSavedEvidence() {
-  try {
-    const { data } = await clientEvidenceApi.list(clientId.value)
-    const items = Array.isArray(data?.data) ? data.data : []
-    const latestByType = (type) => items.find((item) => item.type === type) ?? null
-    const fachada = latestByType('INSTALACION_FACHADA')
-    const cto = latestByType('INSTALACION_CTO')
-    savedFachadaUrl.value = fachada?.thumbnail_url || fachada?.file_url || ''
-    savedCtoUrl.value = cto?.thumbnail_url || cto?.file_url || ''
-  } catch {
-    savedFachadaUrl.value = ''
-    savedCtoUrl.value = ''
-  }
+function applyPreviewUrlsFromStatus(status) {
+  savedFachadaUrl.value = status?.checks?.fachada?.preview_url || ''
+  savedCtoUrl.value = status?.checks?.cto?.preview_url || ''
 }
 
 async function load() {
@@ -74,27 +61,35 @@ async function load() {
   error.value = ''
   ubicacionConfirmada.value = false
   try {
-    const [clientRes, statusRes] = await Promise.all([
+    const [clientRes, statusRes, capRes] = await Promise.all([
       installationsApi.show(clientId.value),
       tecnicoInstalacion.evidenciasStatus(clientId.value),
+      clientEvidenceApi.capabilities().catch(() => ({ data: { data: { available: true } } })),
     ])
-    client.value = clientRes.data.data
-    evidenciasStatus.value = statusRes.data.data
+
+    client.value = clientRes.data?.data ?? clientRes.data
+    evidenciasStatus.value = statusRes.data?.data ?? statusRes.data
+    gdAvailable.value = capRes?.data?.data?.available ?? true
+    loading.value = false
+
+    applyPreviewUrlsFromStatus(evidenciasStatus.value)
 
     lat.value = String(
-      statusRes.data.data?.checks?.gps?.latitud
+      evidenciasStatus.value?.checks?.gps?.latitud
         ?? client.value?.latitud
         ?? client.value?.installation?.latitud_instalacion
         ?? '',
     )
     lng.value = String(
-      statusRes.data.data?.checks?.gps?.longitud
+      evidenciasStatus.value?.checks?.gps?.longitud
         ?? client.value?.longitud
         ?? client.value?.installation?.longitud_instalacion
         ?? '',
     )
 
-    await loadSavedEvidence()
+    if (evidenciasStatus.value?.ready_for_onu) {
+      await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
+    }
   } catch (e) {
     error.value = e.response?.data?.message ?? 'No se pudo cargar la instalación.'
   } finally {
@@ -106,7 +101,7 @@ function humanizeUploadError(e, label) {
   const raw = extractApiMessage(e, '')
   const lower = raw.toLowerCase()
   if (lower.includes('failed to upload')) {
-    return `No se pudo subir ${label}. La foto puede ser muy pesada (máx. 8 MB) o el formato no es válido (JPG, PNG o WebP).`
+    return `No se pudo subir ${label}. Intente otra foto o conexión más estable.`
   }
   if (raw) return raw
   return `No se pudo subir ${label}.`
@@ -122,6 +117,7 @@ async function uploadIfNeeded(type, file, label) {
   formData.append('image', file)
   formData.append('type', type)
   formData.append('origin', 'INSTALACION')
+
   try {
     await clientEvidenceApi.upload(clientId.value, formData)
   } catch (e) {
@@ -160,45 +156,52 @@ async function continuar() {
   }
 
   saving.value = true
+  savingPhase.value = 'Subiendo fotos…'
   error.value = ''
   try {
-    await uploadIfNeeded('INSTALACION_FACHADA', fachadaFile.value, 'la foto de fachada')
-    await uploadIfNeeded('INSTALACION_CTO', ctoFile.value, 'la foto de CTO')
+    const uploads = []
+    if (fachadaFile.value) {
+      uploads.push(uploadIfNeeded('INSTALACION_FACHADA', fachadaFile.value, 'la foto de fachada'))
+    }
+    if (ctoFile.value) {
+      uploads.push(uploadIfNeeded('INSTALACION_CTO', ctoFile.value, 'la foto de CTO'))
+    }
+    if (uploads.length) {
+      await Promise.all(uploads)
+    }
 
+    savingPhase.value = 'Guardando ubicación…'
     await tecnicoInstalacion.completarEvidencias(clientId.value, {
       latitud: parseFloat(lat.value),
       longitud: parseFloat(lng.value),
     })
 
-    router.push(`/tecnico/instalaciones/${clientId.value}/atender`)
+    await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
   } catch (e) {
     const ready = isTransientNetworkError(e)
       ? await pollUntil(() => verifyEvidenciasReady(clientId.value))
       : await verifyEvidenciasReady(clientId.value)
 
     if (ready) {
-      router.push(`/tecnico/instalaciones/${clientId.value}/atender`)
+      await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
       return
     }
 
     error.value = e.message ?? extractApiMessage(e, 'No se pudieron guardar las evidencias.')
   } finally {
     saving.value = false
+    savingPhase.value = ''
   }
 }
 
-onMounted(async () => {
-  await loadCapabilities()
-  await load()
-})
+onMounted(load)
 </script>
 
 <template>
   <div class="page-content tecnico-instalacion-fase" data-module="app">
     <ModuleHeader
-      v-if="client"
       eyebrow="Portal técnico · Fase 1"
-      :title="`Evidencias — ${clientLabel}`"
+      :title="pageTitle"
       subtitle="Fotos de campo y ubicación GPS."
     >
       <template #actions>
@@ -206,9 +209,12 @@ onMounted(async () => {
       </template>
     </ModuleHeader>
 
-    <TecnicoInstalacionFaseNav v-if="client" :client-id="clientId" :current="1" />
+    <TecnicoInstalacionFaseNav :client-id="clientId" :current="1" />
 
-    <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando…</div>
+    <div v-if="loading" class="inst-fase-loading">
+      <span class="inst-fase-loading__spinner" aria-hidden="true" />
+      <p>Cargando evidencias…</p>
+    </div>
 
     <template v-else-if="client">
       <section class="inst-fase-panel">
@@ -219,7 +225,7 @@ onMounted(async () => {
               <span class="inst-fase-block__icon" aria-hidden="true">📷</span>
               <div>
                 <h2 class="inst-fase-block__title">Foto fachada</h2>
-                <p class="inst-fase-block__desc">Fachada del domicilio.</p>
+                <p class="inst-fase-block__desc">Se optimiza al seleccionar (más rápido en datos móviles).</p>
               </div>
               <span v-if="checks.fachada?.ok" class="inst-fase-block__head-meta">✓</span>
             </div>
@@ -303,7 +309,7 @@ onMounted(async () => {
         :disabled="saving || !canContinue"
         @click="continuar"
       >
-        {{ saving ? 'Guardando…' : 'Continuar a fase 2' }}
+        {{ saving ? (savingPhase || 'Guardando…') : 'Continuar a fase 2' }}
       </button>
     </template>
 

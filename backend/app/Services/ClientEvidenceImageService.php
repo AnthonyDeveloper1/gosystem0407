@@ -182,13 +182,11 @@ class ClientEvidenceImageService
         }
         $mainW = imagesx($main);
         $mainH = imagesy($main);
-        imagedestroy($main);
 
-        $src2 = $this->loadGdImage($source, $type);
-        $thumb = $this->resizeGd($src2, $srcW, $srcH, self::THUMB_MAX);
+        $thumb = $this->resizeGd($main, $mainW, $mainH, self::THUMB_MAX);
         imagewebp($thumb, $thumbDest, self::THUMB_QUALITY);
         imagedestroy($thumb);
-        imagedestroy($src2);
+        imagedestroy($main);
         imagedestroy($src);
 
         return [$mainW, $mainH, (int) filesize($mainDest)];

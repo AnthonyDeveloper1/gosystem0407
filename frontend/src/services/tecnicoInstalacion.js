@@ -16,15 +16,34 @@ export default {
   onuPreview(clientId, sn) {
     return api.get(`/tecnico/instalaciones/${clientId}/onu-preview`, {
       params: { sn },
+      timeout: 45000,
     })
   },
 
   preinstalar(clientId, sn) {
-    return api.post(`/tecnico/instalaciones/${clientId}/preinstalar`, { sn }, { timeout: 120000 })
+    return api.post(`/tecnico/instalaciones/${clientId}/preinstalar`, { sn }, { timeout: 180000 })
   },
 
-  preinstalacion(clientId) {
-    return api.get(`/tecnico/instalaciones/${clientId}/preinstalacion`, { timeout: 60000 })
+  verificarPreinstalacion(clientId, sn = null, { pollRx = false } = {}) {
+    return api.post(
+      `/tecnico/instalaciones/${clientId}/verificar-preinstalacion`,
+      sn ? { sn } : {},
+      {
+        timeout: pollRx ? 120000 : 45000,
+        params: pollRx ? { poll_rx: 1 } : {},
+      },
+    )
+  },
+
+  desvincularOnu(clientId) {
+    return api.post(`/tecnico/instalaciones/${clientId}/desvincular-onu`, {}, { timeout: 60000 })
+  },
+
+  preinstalacion(clientId, { poll = false } = {}) {
+    return api.get(`/tecnico/instalaciones/${clientId}/preinstalacion`, {
+      params: poll ? { poll: 1 } : {},
+      timeout: poll ? 120000 : 45000,
+    })
   },
 
   finalizar(clientId) {

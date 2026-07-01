@@ -28,8 +28,12 @@ class SmartoltOnuProvisioningService
     /**
      * @return array<string, mixed>
      */
-    public function provisionInstallation(Installation $installation, ?User $actor = null, bool $force = false): array
-    {
+    public function provisionInstallation(
+        Installation $installation,
+        ?User $actor = null,
+        bool $force = false,
+        bool $skipMikrotik = false,
+    ): array {
         $installation->loadMissing(['client.router']);
 
         if (trim((string) ($installation->smartolt_sn ?? '')) === '') {
@@ -57,6 +61,8 @@ class SmartoltOnuProvisioningService
         }
 
         $externalId = $this->resolveExternalId($installation, $config);
+        $onuType = (string) ($installation->smartolt_onu_type ?? '');
+        $isZte = $this->isZteOnuType($onuType);
         $steps = [];
         $hasError = false;
 
@@ -76,19 +82,62 @@ class SmartoltOnuProvisioningService
             $step = $this->recoverStepIfAlreadyApplied($step);
             $steps[] = $step;
             $hasError = $hasError || ! ($step['success'] ?? false);
+
+            if (($step['success'] ?? false) && ($config['wait_tr069_before_wan'] ?? true)) {
+                $waitStep = $this->waitForTr069Ready($externalId, $config, $isZte);
+                $steps[] = $waitStep;
+                if ($isZte && ! ($waitStep['success'] ?? false)) {
+                    $hasError = true;
+                }
+            }
         }
 
         if (($config['provision_wan_pppoe'] ?? true) && ! $hasError && $client->tecnologia === 'pppoe') {
-            $step = $this->runStep('wan_pppoe', function () use ($externalId, $client) {
-                return $this->smartoltPortal->setOnuWanModePppoe(
-                    $externalId,
-                    (string) $client->mikrotik_user,
-                    (string) $client->mikrotik_password,
-                );
-            });
-            $step = $this->recoverStepIfAlreadyApplied($step);
-            $steps[] = $step;
-            $hasError = $hasError || ! ($step['success'] ?? false);
+            if ($isZte && ($config['zte_resync_before_wan'] ?? true)) {
+                $preWan = $this->runStep('resync_pre_wan', function () use ($externalId) {
+                    return $this->smartoltPortal->resyncOnuConfig($externalId);
+                });
+                $preWan['optional'] = true;
+                $steps[] = $preWan;
+
+                $extraWait = max(0, (int) ($config['zte_tr069_extra_wait_seconds'] ?? 12));
+                if ($extraWait > 0) {
+                    sleep($extraWait);
+                }
+            }
+
+            $wanAttempts = max(1, (int) ($config['wan_pppoe_retry_attempts'] ?? ($isZte ? 3 : 2)));
+            $wanDelay = max(1, (int) ($config['wan_pppoe_retry_delay_seconds'] ?? 8));
+            $step = null;
+
+            for ($attempt = 0; $attempt < $wanAttempts; $attempt++) {
+                $step = $this->runStep('wan_pppoe', function () use ($externalId, $client) {
+                    return $this->smartoltPortal->setOnuWanModePppoe(
+                        $externalId,
+                        (string) $client->mikrotik_user,
+                        (string) $client->mikrotik_password,
+                    );
+                });
+                $step = $this->recoverStepIfAlreadyApplied($step, allowWanRecovery: ! $isZte);
+
+                if ($step['success'] ?? false) {
+                    break;
+                }
+
+                if ($attempt < $wanAttempts - 1) {
+                    sleep($wanDelay);
+                    try {
+                        $this->smartoltPortal->resyncOnuConfig($externalId);
+                    } catch (\Throwable) {
+                        // continuar con reintento WAN
+                    }
+                }
+            }
+
+            if ($step !== null) {
+                $steps[] = $step;
+                $hasError = $hasError || ! ($step['success'] ?? false);
+            }
         }
 
         if (($config['resync_after_provision'] ?? true) && ! $hasError) {
@@ -101,7 +150,11 @@ class SmartoltOnuProvisioningService
         }
 
         $mikrotikStep = null;
-        if (($config['provision_mikrotik_rb'] ?? true) && $client->tecnologia === 'pppoe' && $client->router) {
+        if (! $skipMikrotik
+            && ($config['provision_mikrotik_rb'] ?? true)
+            && $client->tecnologia === 'pppoe'
+            && $client->router
+        ) {
             $mikrotikStep = $this->runMikrotikStep($client);
             $steps[] = $mikrotikStep;
             $hasError = $hasError || ! ($mikrotikStep['success'] ?? false);
@@ -170,6 +223,7 @@ class SmartoltOnuProvisioningService
         return match ($key) {
             'mgmt_ip_dhcp'  => 'IP de gestión ONU',
             'enable_tr069'  => 'Control remoto',
+            'wait_tr069'    => 'Esperar TR069',
             'wan_pppoe'     => 'Internet en ONU',
             'resync_config' => 'Sincronizar ONU',
             'mikrotik_rb'   => 'Usuario en router',
@@ -186,6 +240,7 @@ class SmartoltOnuProvisioningService
             return match ($key) {
                 'mgmt_ip_dhcp'  => 'Lista',
                 'enable_tr069'  => ($step['recovered'] ?? false) ? 'Ya estaba activo' : 'Activado',
+                'wait_tr069'    => ($step['recovered'] ?? false) ? 'TR069 ya estaba listo' : 'TR069 listo',
                 'wan_pppoe'     => ($step['recovered'] ?? false) ? 'Ya estaba configurado' : 'PPPoE aplicado',
                 'resync_config' => 'Sincronizada',
                 'mikrotik_rb'   => 'Registrado',
@@ -202,6 +257,7 @@ class SmartoltOnuProvisioningService
         return match ($key) {
             'mgmt_ip_dhcp'  => 'No se pudo configurar la IP de gestión.',
             'enable_tr069'  => 'No se activó el control remoto.',
+            'wait_tr069'    => 'TR069 no respondió a tiempo. Revise VPN y VLAN de gestión.',
             'wan_pppoe'     => 'No se aplicó PPPoE en la ONU.',
             'resync_config' => 'No se sincronizó; pruebe reconectar la ONU.',
             'mikrotik_rb'   => 'No se registró el usuario en el router.',
@@ -231,13 +287,13 @@ class SmartoltOnuProvisioningService
      * @param  array<string, mixed>  $step
      * @return array<string, mixed>
      */
-    private function recoverStepIfAlreadyApplied(array $step): array
+    private function recoverStepIfAlreadyApplied(array $step, bool $allowWanRecovery = true): array
     {
         if ($step['success'] ?? false) {
             return $step;
         }
 
-        if (! $this->isRecoverableSmartoltStepFailure($step)) {
+        if (! $this->isRecoverableSmartoltStepFailure($step, $allowWanRecovery)) {
             return $step;
         }
 
@@ -251,9 +307,17 @@ class SmartoltOnuProvisioningService
     /**
      * @param  array<string, mixed>  $step
      */
-    private function isRecoverableSmartoltStepFailure(array $step): bool
+    private function isRecoverableSmartoltStepFailure(array $step, bool $allowWanRecovery = true): bool
     {
         $message = strtolower((string) ($step['message'] ?? ''));
+
+        if (str_contains($message, 'pending actions')) {
+            return false;
+        }
+
+        if (($step['key'] ?? '') === 'wan_pppoe' && ! $allowWanRecovery) {
+            return false;
+        }
 
         foreach ([
             'olt_unable_to_process_command',
@@ -268,6 +332,68 @@ class SmartoltOnuProvisioningService
         }
 
         return false;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function waitForTr069Ready(string $externalId, array $config, bool $isZte): array
+    {
+        $attempts = $isZte
+            ? max(1, (int) ($config['zte_tr069_wait_attempts'] ?? 15))
+            : max(1, (int) ($config['tr069_wait_attempts'] ?? 8));
+        $delaySeconds = $isZte
+            ? max(1, (int) ($config['zte_tr069_wait_delay_seconds'] ?? 5))
+            : max(1, (int) ($config['tr069_wait_delay_seconds'] ?? 4));
+
+        if ($isZte) {
+            $extraWait = max(0, (int) ($config['zte_tr069_extra_wait_seconds'] ?? 12));
+            if ($extraWait > 0) {
+                sleep($extraWait);
+            }
+        }
+
+        for ($i = 0; $i < $attempts; $i++) {
+            $status = $this->smartoltPortal->getOnuFullStatusInfo($externalId);
+            if ($this->smartoltPortal->isTr069SessionReady($status)) {
+                return [
+                    'key'      => 'wait_tr069',
+                    'success'  => true,
+                    'optional' => true,
+                    'message'  => 'TR069 listo para configurar WAN.',
+                ];
+            }
+
+            if ($i < $attempts - 1) {
+                sleep($delaySeconds);
+            }
+        }
+
+        return [
+            'key'      => 'wait_tr069',
+            'success'  => ! $isZte,
+            'optional' => ! $isZte,
+            'message'  => $isZte
+                ? 'TR069 no respondió a tiempo en ONU ZTE. Revise VPN/VLAN 3002.'
+                : 'TR069 aún sincronizando; se intentará WAN de todos modos.',
+        ];
+    }
+
+    private function isZteOnuType(string $onuType): bool
+    {
+        $value = strtoupper(trim($onuType));
+
+        if ($value === '') {
+            return false;
+        }
+
+        foreach (['ZTE', 'F660', 'F680', 'F670', 'F601'] as $needle) {
+            if (str_contains($value, $needle)) {
+                return true;
+            }
+        }
+
+        return str_starts_with($value, 'ZTEG');
     }
 
     /**

@@ -107,7 +107,40 @@ class OnuSerialNormalizer
 
     public static function sanitize(string $value): string
     {
+        $value = strtoupper(trim($value));
+        $value = preg_replace('/^(?:SN|SERIAL|ESN)[=:\s#-]*/i', '', $value) ?? $value;
+
         return strtoupper(trim(preg_replace('/[\s\-:]/', '', $value) ?? ''));
+    }
+
+    public static function isLikelyOnuSerial(string $value): bool
+    {
+        $sn = self::sanitize($value);
+        if ($sn === '' || strlen($sn) < 12) {
+            return false;
+        }
+
+        if (preg_match('/^(?:HTTP|WIFI|WPA|SSID|WLAN|PROD|USER|PASS|E216576)/i', $sn)) {
+            return false;
+        }
+
+        if (preg_match('/^[0-9]{8,14}$/', $sn)) {
+            return false;
+        }
+
+        if (preg_match('/^[0-9A-F]{12}$/', $sn)) {
+            return false;
+        }
+
+        if (preg_match('/^[0-9A-F]{16}$/', $sn)) {
+            return true;
+        }
+
+        if (preg_match('/^[A-Z]{4}[A-Z0-9]{8,12}$/', $sn)) {
+            return true;
+        }
+
+        return false;
     }
 
     /**
@@ -121,26 +154,49 @@ class OnuSerialNormalizer
         }
 
         $sanitized = self::sanitize($content);
-        if (preg_match('/^[0-9A-F]{16}$/', $sanitized)) {
-            return $sanitized;
+        if (self::isLikelyOnuSerial($sanitized)) {
+            return self::primary($sanitized);
         }
 
-        if (preg_match('/^[A-Z]{4}[A-Z0-9]{8,12}$/', $sanitized)) {
-            return $sanitized;
+        if (preg_match('/(?:SN|SERIAL|ESN)[=:\s#-]+([A-Z0-9\-]{8,24})/i', $content, $m)) {
+            $fromLabel = self::primary($m[1]);
+            if (self::isLikelyOnuSerial($fromLabel)) {
+                return $fromLabel;
+            }
         }
 
-        if (preg_match('/(?:SN|SERIAL)[=:\s]*([A-Z0-9]{8,20})/i', $content, $m)) {
-            return self::sanitize($m[1]);
+        if (preg_match('/\b(ZTEG[\-]?[A-F0-9]{8})\b/i', $content, $m)) {
+            $zte = self::primary($m[1]);
+            if (self::isLikelyOnuSerial($zte)) {
+                return $zte;
+            }
         }
 
         if (preg_match('/([0-9A-F]{16})/i', $content, $m)) {
-            return self::sanitize($m[1]);
+            $hex = self::primary($m[1]);
+            if (self::isLikelyOnuSerial($hex)) {
+                return $hex;
+            }
         }
 
-        if (preg_match('/([A-Z]{4}[A-Z0-9]{8,12})/i', $content, $m)) {
-            return self::sanitize($m[1]);
+        if (preg_match_all('/([A-Z]{4}[A-Z0-9]{8,12})/i', $content, $matches)) {
+            $best = '';
+            foreach ($matches[1] as $candidate) {
+                $normalized = self::primary($candidate);
+                if (! self::isLikelyOnuSerial($normalized)) {
+                    continue;
+                }
+
+                if (strlen($normalized) > strlen($best)) {
+                    $best = $normalized;
+                }
+            }
+
+            if ($best !== '') {
+                return $best;
+            }
         }
 
-        return $sanitized;
+        return self::isLikelyOnuSerial($sanitized) ? self::primary($sanitized) : '';
     }
 }

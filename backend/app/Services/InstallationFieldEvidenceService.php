@@ -26,15 +26,20 @@ class InstallationFieldEvidenceService
     public function statusForClient(Client $client): array
     {
         $installation = $client->installations()->latest('id')->first();
-        $typesPresent = ClientEvidence::query()
+
+        $latestByType = ClientEvidence::query()
             ->where('client_id', $client->id)
             ->whereIn('type', self::REQUIRED_PHOTO_TYPES)
-            ->pluck('type')
-            ->unique()
-            ->all();
+            ->orderByDesc('id')
+            ->get()
+            ->unique('type')
+            ->keyBy('type');
 
-        $hasFachada = in_array('INSTALACION_FACHADA', $typesPresent, true);
-        $hasCto = in_array('INSTALACION_CTO', $typesPresent, true);
+        $fachadaEvidence = $latestByType->get('INSTALACION_FACHADA');
+        $ctoEvidence = $latestByType->get('INSTALACION_CTO');
+
+        $hasFachada = $fachadaEvidence !== null;
+        $hasCto = $ctoEvidence !== null;
         $hasGps = $this->hasGps($client, $installation);
         $markedComplete = $installation?->evidencias_campo_at !== null;
 
@@ -44,12 +49,14 @@ class InstallationFieldEvidenceService
             'ready_for_onu'       => $markedComplete || ($hasFachada && $hasCto && $hasGps),
             'checks'              => [
                 'fachada' => [
-                    'ok'    => $hasFachada,
-                    'label' => 'Foto fachada',
+                    'ok'            => $hasFachada,
+                    'label'         => 'Foto fachada',
+                    'preview_url'   => $this->previewUrlFor($fachadaEvidence),
                 ],
                 'cto' => [
-                    'ok'    => $hasCto,
-                    'label' => 'Foto caja / CTO',
+                    'ok'            => $hasCto,
+                    'label'         => 'Foto caja / CTO',
+                    'preview_url'   => $this->previewUrlFor($ctoEvidence),
                 ],
                 'gps' => [
                     'ok'       => $hasGps,
@@ -110,5 +117,14 @@ class InstallationFieldEvidenceService
         $lng = $client->longitud ?? $installation?->longitud_instalacion;
 
         return $lat !== null && $lat !== '' && $lng !== null && $lng !== '';
+    }
+
+    private function previewUrlFor(?ClientEvidence $evidence): ?string
+    {
+        if ($evidence === null) {
+            return null;
+        }
+
+        return $evidence->thumbnail_url ?: $evidence->file_url;
     }
 }

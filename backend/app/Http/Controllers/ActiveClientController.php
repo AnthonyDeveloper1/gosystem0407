@@ -233,4 +233,45 @@ class ActiveClientController extends Controller
 
         return response()->json(['data' => $data]);
     }
+
+    public function smartolt(Request $request, Client $client): JsonResponse
+    {
+        try {
+            $data = $this->service->smartoltDetail($client, (bool) $request->boolean('refresh'));
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['data' => $data]);
+    }
+
+    public function aplicarWifi(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'modo'        => ['required', 'in:default,custom'],
+            'ssid_wifi'   => ['required_if:modo,custom', 'nullable', 'string', 'min:1', 'max:100'],
+            'clave_wifi'  => ['required_if:modo,custom', 'nullable', 'string', 'min:8', 'max:100'],
+            'wifi_ports'  => ['nullable', 'array'],
+            'wifi_ports.*'=> ['string', 'max:64'],
+        ]);
+
+        try {
+            $result = $this->service->applyWifi($client, $request->user(), $validated);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function resyncSmartolt(Client $client): JsonResponse
+    {
+        try {
+            $result = $this->service->resyncSmartolt($client);
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
 }

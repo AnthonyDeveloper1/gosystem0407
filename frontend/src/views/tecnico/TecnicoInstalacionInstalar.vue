@@ -14,6 +14,7 @@ import {
   isTransientNetworkError,
   pollUntil,
   verifyInstallationCompleted,
+  verifyPreinstalacionReady,
 } from '@/composables/useTecnicoInstallRecovery'
 
 const route = useRoute()
@@ -22,6 +23,7 @@ const goToast = useGoToast()
 const clientId = computed(() => route.params.id)
 
 const loading = ref(true)
+const redirecting = ref(false)
 const refreshing = ref(false)
 const finalizing = ref(false)
 const error = ref('')
@@ -51,7 +53,41 @@ const needsRouterPhoto = computed(() =>
 const showCompletedSummary = computed(() =>
   routerPhotoDone.value && (installSuccess.value || isCompleted.value),
 )
-const clientLabel = computed(() => client.value?.codigo || client.value?.documento || '')
+const clientLabel = computed(() => client.value?.codigo || client.value?.documento || `Cliente #${clientId.value}`)
+const pageTitle = computed(() => (
+  loading.value && !client.value
+    ? 'Cargando instalación…'
+    : `Instalar — ${clientLabel.value}`
+))
+
+function buildPreinstFromClient(clientData) {
+  const inst = clientData?.installation
+  const smartolt = inst?.smartolt ?? {}
+  const sn = String(smartolt.sn ?? inst?.smartolt_sn ?? '').trim()
+  if (!sn) return null
+
+  return {
+    ready: true,
+    smartolt_sn: sn,
+    smartolt_authorized: Boolean(smartolt.authorized ?? inst?.smartolt_authorized_at),
+    onu: {
+      sn,
+      onu_type: smartolt.onu_type ?? inst?.smartolt_onu_type,
+      olt: smartolt.olt_name ?? inst?.smartolt_olt_name,
+      olt_id: smartolt.olt_id ?? inst?.smartolt_olt_id,
+      board: smartolt.board ?? inst?.smartolt_board,
+      port: smartolt.port ?? inst?.smartolt_port,
+    },
+  }
+}
+
+function isInstallClosed(clientData, fasePayload = null) {
+  const fase = fasePayload?.fase
+  if (fase === 'completada') return true
+  if (clientData?.installation?.estado === 'completado') return true
+  if (clientData?.estado === 'activo') return true
+  return false
+}
 
 const rxTone = computed(() => {
   if (!rxSignal.value) return 'warn'
@@ -61,9 +97,9 @@ const rxTone = computed(() => {
 })
 
 const rxHint = computed(() => {
-  if (refreshing.value) return 'Consultando potencia en SmartOLT…'
+  if (refreshing.value) return 'Consultando SmartOLT (Obtener estado)…'
   const rx = rxSignal.value
-  if (!rx) return 'Pulse Actualizar para leer potencia.'
+  if (!rx) return 'Pulse Actualizar para leer potencia en vivo desde SmartOLT.'
   if (rx.ok) return 'Dentro de rango permitido.'
   if (rx.has_both_readings) return 'Fuera de rango. Revise fibra y pulse Actualizar.'
   if (rx.has_reading) return 'Lectura parcial. Pulse Actualizar en unos segundos.'
@@ -86,6 +122,7 @@ async function loadRouterEvidence() {
 
 async function load() {
   loading.value = true
+  redirecting.value = false
   error.value = ''
   try {
     const [{ data: clientRes }, { data: faseBody }] = await Promise.all([
@@ -93,38 +130,67 @@ async function load() {
       tecnicoInstalacion.fase(clientId.value),
     ])
     client.value = clientRes.data ?? clientRes
+    loading.value = false
 
     const fasePayload = faseBody?.data ?? faseBody
     const fase = fasePayload?.fase
 
     if (fase === 'evidencias') {
+      redirecting.value = true
       await router.replace(fasePayload?.path ?? `/tecnico/instalaciones/${clientId.value}/evidencias`)
       return
     }
 
-    if (fase === 'onu') {
-      await router.replace(fasePayload?.path ?? `/tecnico/instalaciones/${clientId.value}/atender`)
+    if (isInstallClosed(client.value, fasePayload)) {
+      installSuccess.value = true
+      preinst.value = fasePayload?.preinstalacion ?? buildPreinstFromClient(client.value)
+      if (!routerPhotoDone.value) {
+        routerPhotoStepVisible.value = true
+      }
+      void loadRouterEvidence()
       return
     }
 
-    if (fasePayload?.preinstalacion) {
+    if (fase === 'onu') {
+      const localPreinst = buildPreinstFromClient(client.value)
+      if (localPreinst) {
+        preinst.value = localPreinst
+        return
+      }
+
+      const sn = String(
+        client.value?.installation?.smartolt?.sn
+        ?? client.value?.installation?.smartolt_sn
+        ?? '',
+      ).trim()
+      const recovered = await verifyPreinstalacionReady(clientId.value, sn || null, fasePayload)
+      if (!recovered.ready) {
+        redirecting.value = true
+        await router.replace(fasePayload?.path ?? `/tecnico/instalaciones/${clientId.value}/atender`)
+        return
+      }
+      preinst.value = recovered.payload?.preinstalacion ?? null
+    } else if (fasePayload?.preinstalacion) {
       preinst.value = fasePayload.preinstalacion
     } else {
       preinst.value = null
     }
 
-    await loadRouterEvidence()
-
     if (isCompleted.value) {
+      installSuccess.value = true
+      preinst.value = preinst.value ?? buildPreinstFromClient(client.value)
       if (!routerPhotoDone.value) {
         routerPhotoStepVisible.value = true
       }
+      void loadRouterEvidence()
       return
     }
 
+    void loadRouterEvidence()
+
     if (!preinst.value) {
+      redirecting.value = true
       await router.replace(`/tecnico/instalaciones/${clientId.value}/atender`)
-      return
     }
   } catch (e) {
     error.value = e.response?.data?.message ?? 'No se pudo cargar la preinstalación.'
@@ -137,9 +203,12 @@ async function refreshPotencia(showSpinner = true) {
   if (showSpinner) refreshing.value = true
   if (showSpinner) error.value = ''
   try {
-    const { data: res } = await tecnicoInstalacion.preinstalacion(clientId.value)
+    const { data: res } = await tecnicoInstalacion.preinstalacion(clientId.value, { poll: false })
     if (res?.data) {
       preinst.value = res.data
+    }
+    if (res?.message && showSpinner) {
+      goToast.info(res.message)
     }
   } catch (e) {
     const msg = e.response?.data?.message ?? 'No se pudo actualizar la lectura de potencia.'
@@ -339,9 +408,8 @@ onMounted(load)
 <template>
   <div class="page-content tecnico-instalacion-fase" data-module="app">
     <ModuleHeader
-      v-if="client"
       eyebrow="Portal técnico · Fase 3"
-      :title="`Instalar — ${clientLabel}`"
+      :title="pageTitle"
       subtitle="Revise potencia y active el servicio."
     >
       <template #actions>
@@ -349,7 +417,7 @@ onMounted(load)
       </template>
     </ModuleHeader>
 
-    <TecnicoInstalacionFaseNav v-if="client" :client-id="clientId" :current="3" />
+    <TecnicoInstalacionFaseNav :client-id="clientId" :current="3" />
 
     <div v-if="error" class="inst-fase-alert inst-fase-alert--error mb-2 space-y-2">
       <p>{{ error }}</p>
@@ -379,13 +447,17 @@ onMounted(load)
       </ul>
     </div>
 
-    <div v-if="loading" class="text-center py-8 text-gray-400 text-sm">Cargando…</div>
+    <div v-if="loading || redirecting" class="inst-fase-loading">
+      <span class="inst-fase-loading__spinner" aria-hidden="true" />
+      <p>{{ redirecting ? 'Redirigiendo…' : 'Cargando instalación…' }}</p>
+    </div>
 
-    <p v-else-if="client && !preinst" class="inst-fase-alert inst-fase-alert--warn">
+    <p v-else-if="client && !preinst && !isCompleted && !installSuccess" class="inst-fase-alert inst-fase-alert--warn">
       Preinstale la ONU en la fase 2 para ver potencia y terminar.
     </p>
 
-    <template v-else-if="client && preinst">
+    <template v-else-if="client && (preinst || isCompleted || installSuccess)">
+      <template v-if="preinst">
       <section class="inst-fase-panel">
         <div class="inst-fase-panel__bar" />
         <div class="inst-fase-panel__body">
@@ -418,7 +490,7 @@ onMounted(load)
             <span class="inst-fase-block__icon inst-fase-block__icon--green" aria-hidden="true">⚡</span>
             <div class="min-w-0 flex-1">
               <h2 class="inst-fase-block__title">Potencia óptica (Rx)</h2>
-              <p class="inst-fase-block__desc">Ambas lecturas deben superar el umbral.</p>
+              <p class="inst-fase-block__desc">Lectura en vivo vía SmartOLT «Obtener estado».</p>
             </div>
             <button
               type="button"
@@ -448,6 +520,7 @@ onMounted(load)
           <p v-else class="inst-fase-block__desc">Sin lectura aún. Pulse Actualizar para consultar la ONU autorizada.</p>
         </div>
       </section>
+      </template>
 
       <div v-if="needsRouterPhoto" class="inst-fase-panel">
         <div class="inst-fase-panel__bar" />

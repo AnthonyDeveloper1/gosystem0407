@@ -70,4 +70,19 @@ export default {
   poolAddresses(clientId, poolId) {
     return api.get(`/clientes-activos/${clientId}/ip-pools/${poolId}/addresses`)
   },
+
+  smartolt(clientId, { refresh = false } = {}) {
+    return api.get(`/clientes-activos/${clientId}/smartolt`, {
+      params: refresh ? { refresh: 1 } : {},
+      timeout: refresh ? 120000 : 30000,
+    })
+  },
+
+  aplicarWifi(clientId, payload) {
+    return api.post(`/clientes-activos/${clientId}/smartolt/wifi`, payload, { timeout: 120000 })
+  },
+
+  resyncSmartolt(clientId) {
+    return api.post(`/clientes-activos/${clientId}/smartolt/resync`, {}, { timeout: 120000 })
+  },
 }

@@ -362,7 +362,11 @@ class TechnicianPortalController extends Controller
     public function estadoPreinstalacion(Request $request, Client $client): JsonResponse
     {
         try {
-            $result = $this->installService->estadoPreinstalacion($client, $request->user());
+            $result = $this->installService->estadoPreinstalacion(
+                $client,
+                $request->user(),
+                $request->boolean('poll') || $request->boolean('poll_rx'),
+            );
         } catch (RuntimeException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }

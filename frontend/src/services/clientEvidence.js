@@ -42,7 +42,7 @@ export function formatFileSize(bytes) {
 
 export default {
   capabilities() {
-    return api.get('/evidence/capabilities')
+    return api.get('/evidence/capabilities', { timeout: 8000 })
   },
 
   list(clientId) {
@@ -53,13 +53,10 @@ export default {
     return api.get('/client-evidence', { params })
   },
 
-  listGlobal(params = {}) {
-    return api.get('/client-evidence', { params })
-  },
-
   upload(clientId, formData) {
     return api.post(`/clients/${clientId}/evidence`, formData, {
-      timeout: 120000,
+      timeout: 90000,
+      headers: { 'Content-Type': 'multipart/form-data' },
     })
   },
 

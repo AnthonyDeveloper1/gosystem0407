@@ -197,6 +197,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('clientes-activos', [ActiveClientController::class, 'index']);
         Route::get('clientes-activos/{client}', [ActiveClientController::class, 'show']);
         Route::get('clientes-activos/{client}/estadisticas', [ActiveClientController::class, 'estadisticas']);
+        Route::get('clientes-activos/{client}/smartolt', [ActiveClientController::class, 'smartolt']);
+        Route::post('clientes-activos/{client}/smartolt/wifi', [ActiveClientController::class, 'aplicarWifi']);
+        Route::post('clientes-activos/{client}/smartolt/resync', [ActiveClientController::class, 'resyncSmartolt']);
         Route::get('clientes-activos/{client}/activity-log', [ClientActionLogController::class, 'index']);
         Route::get('clientes-activos/{client}/ip-pools/{ip_pool}/addresses', [ActiveClientController::class, 'poolAddresses']);
         Route::put('clientes-activos/{client}/servicio', [ActiveClientController::class, 'updateServicio']);
