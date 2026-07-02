@@ -1,0 +1,403 @@
+/* PWA — Agregar acceso directo */
+
+.pwa-section {
+  border: 1px solid #bfdbfe;
+  border-radius: 1rem;
+  background: linear-gradient(180deg, #f8fbff 0%, #eff6ff 100%);
+  padding: 1rem;
+}
+
+.pwa-section--compact {
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  background: rgba(22, 119, 255, 0.08);
+  border-color: rgba(22, 119, 255, 0.2);
+}
+
+.pwa-section--sidebar {
+  margin: 0 0.65rem 0.5rem;
+  padding: 0.65rem;
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.pwa-section__title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0 0 0.35rem;
+}
+
+.pwa-section--sidebar .pwa-section__title {
+  color: #e2e8f0;
+  font-size: 0.78rem;
+}
+
+.pwa-section__desc {
+  font-size: 0.78rem;
+  color: #64748b;
+  margin: 0 0 0.75rem;
+}
+
+.pwa-section--sidebar .pwa-section__desc {
+  color: #94a3b8;
+  font-size: 0.72rem;
+  margin-bottom: 0.55rem;
+}
+
+.pwa-install-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.72rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: background 0.15s ease, opacity 0.15s ease;
+  cursor: pointer;
+}
+
+.pwa-install-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.pwa-install-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.pwa-install-btn--installed {
+  background: #059669;
+  border-color: #059669;
+}
+
+.pwa-install-btn--sidebar {
+  font-size: 0.78rem;
+  padding: 0.55rem 0.75rem;
+}
+
+.pwa-status {
+  margin-top: 0.55rem;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.pwa-status--success {
+  color: #047857;
+}
+
+.pwa-status--error {
+  color: #b91c1c;
+}
+
+.pwa-status--info {
+  color: #475569;
+}
+
+.pwa-section--sidebar .pwa-status--success {
+  color: #6ee7b7;
+}
+
+.pwa-section--sidebar .pwa-status--error {
+  color: #fca5a5;
+}
+
+.pwa-section--sidebar .pwa-status--info {
+  color: #cbd5e1;
+}
+
+.pwa-ios-card {
+  border: 1px solid #93c5fd;
+  border-radius: 0.85rem;
+  background: #fff;
+  padding: 0.85rem 1rem;
+}
+
+.pwa-ios-card__title {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #1e3a8a;
+  margin: 0 0 0.5rem;
+}
+
+.pwa-ios-card__steps {
+  margin: 0 0 0 1.1rem;
+  padding: 0;
+  font-size: 0.82rem;
+  color: #334155;
+  display: grid;
+  gap: 0.35rem;
+}
+
+.pwa-warning {
+  border: 1px solid #fcd34d;
+  border-radius: 0.75rem;
+  background: #fffbeb;
+  padding: 0.75rem;
+  font-size: 0.8rem;
+  color: #92400e;
+}
+
+.pwa-preview-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.pwa-preview-row__icon {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.85rem;
+  background: #0f172a;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.pwa-preview-row__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Banner inferior fijo (estilo app móvil) */
+body.pwa-banner-open {
+  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+}
+
+.pwa-bottom-banner {
+  position: fixed;
+  left: 0.65rem;
+  right: 0.65rem;
+  bottom: calc(0.65rem + env(safe-area-inset-bottom));
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.7rem 2.75rem 0.7rem 0.75rem;
+  background: linear-gradient(145deg, #1a2038 0%, #0c1020 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 1rem;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pwa-bottom-banner__close {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  z-index: 2;
+  width: 2.75rem;
+  height: 2.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  cursor: pointer;
+  border-radius: 999px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pwa-bottom-banner__close:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pwa-bottom-banner__icon {
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.7rem;
+  background: #fff;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.75rem;
+  color: #1e3a8a;
+}
+
+.pwa-bottom-banner__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pwa-bottom-banner__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pwa-bottom-banner__title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pwa-bottom-banner__subtitle {
+  margin: 0.15rem 0 0;
+  font-size: 0.68rem;
+  color: #7dd3fc;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pwa-bottom-banner__dot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 999px;
+  background: #38bdf8;
+  flex-shrink: 0;
+}
+
+.pwa-bottom-banner__install {
+  flex-shrink: 0;
+  border: none;
+  border-radius: 0.65rem;
+  padding: 0.55rem 0.9rem;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.45);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pwa-bottom-banner__install:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.pwa-bottom-banner__install:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.pwa-bottom-banner__ios-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 1rem;
+  padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+}
+
+.pwa-bottom-banner__ios-card {
+  width: min(100%, 24rem);
+  background: #fff;
+  border-radius: 1rem 1rem 0.75rem 0.75rem;
+  padding: 1rem;
+}
+
+.pwa-bottom-banner__ios-close {
+  width: 100%;
+  margin-top: 0.75rem;
+  padding: 0.65rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.65rem;
+  background: #fff;
+  color: #1d4ed8;
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.pwa-banner-slide-enter-active,
+.pwa-banner-slide-leave-active {
+  transition: transform 0.28s ease, opacity 0.28s ease;
+}
+
+.pwa-banner-slide-enter-from,
+.pwa-banner-slide-leave-to {
+  transform: translateY(110%);
+  opacity: 0;
+}
+
+.pwa-banner-fade-enter-active,
+.pwa-banner-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.pwa-banner-fade-enter-from,
+.pwa-banner-fade-leave-to {
+  opacity: 0;
+}
+
+/* Vista previa en configuración */
+.pwa-install-preview {
+  border-radius: 0.85rem;
+  overflow: hidden;
+  border: 1px solid #1e293b;
+  background: linear-gradient(145deg, #1a2038 0%, #0c1020 100%);
+  padding: 0.85rem 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.pwa-install-preview__icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 0.6rem;
+  background: #fff;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.7rem;
+  flex-shrink: 0;
+}
+
+.pwa-install-preview__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pwa-install-preview__title {
+  margin: 0;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.pwa-install-preview__sub {
+  margin: 0.1rem 0 0;
+  color: #94a3b8;
+  font-size: 0.75rem;
+}
+
+.pwa-install-preview__link {
+  margin: 0.35rem 0 0;
+  color: #60a5fa;
+  font-size: 0.75rem;
+  font-weight: 600;
+}

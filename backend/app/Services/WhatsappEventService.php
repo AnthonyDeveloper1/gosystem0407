@@ -18,6 +18,10 @@ use Throwable;
 
 class WhatsappEventService
 {
+    public function __construct(
+        private readonly CompanyProfileService $companyProfile,
+    ) {}
+
     public const EVENT_INSTALLATION_CREATED = 'installation_created';
 
     public const EVENT_SALES_PROSPECT_CREATED = 'sales_prospect_created';
@@ -455,10 +459,7 @@ class WhatsappEventService
     {
         $prospect->loadMissing('registeredBy:id,name,phone,dni');
 
-        $supportPhone = config('services.whatsapp.support_phone')
-            ?: $crm->test_phone
-            ?: '';
-
+        $supportPhone = $this->resolveSupportPhone($crm);
         $nombreCompleto = trim("{$prospect->nombres} {$prospect->apellidos}");
         $vendedora = $prospect->registeredBy;
 
@@ -467,8 +468,8 @@ class WhatsappEventService
             '{CLIENTE_DNI}'         => (string) $prospect->dni,
             '{CLIENTE_CELULAR}'     => (string) ($prospect->celular ?? ''),
             '{DIRECCION}'           => (string) ($prospect->direccion ?? ''),
-            '{EMPRESA}'             => (string) config('services.whatsapp.company_name', 'GO! Fibra Óptica'),
-            '{SOPORTE_WA}'          => (string) $supportPhone,
+            '{EMPRESA}'             => $this->companyProfile->companyName(),
+            '{SOPORTE_WA}'          => $supportPhone,
             '{VENDEDORA_NOMBRE}'    => (string) ($vendedora?->name ?? 'Equipo comercial'),
             '{VENDEDORA_CELULAR}'   => $this->resolveVendedoraCelular($vendedora, $supportPhone),
         ];
@@ -622,17 +623,15 @@ class WhatsappEventService
 
     private function buildTicketVariables(SupportTicket $ticket, Client $client, $crm): array
     {
-        $supportPhone = config('services.whatsapp.support_phone')
-            ?: $crm->test_phone
-            ?: '';
+        $supportPhone = $this->resolveSupportPhone($crm);
 
         return [
             '{CLIENTE_NOMBRE}'  => $client->nombre_completo,
             '{CLIENTE_DNI}'     => (string) $client->dni,
             '{CLIENTE_CELULAR}' => (string) ($ticket->telefono_contacto ?? $client->telefono_1 ?? ''),
             '{DIRECCION}'       => (string) ($client->direccion ?? ''),
-            '{EMPRESA}'         => (string) config('services.whatsapp.company_name', 'GO! Fibra Óptica'),
-            '{SOPORTE_WA}'      => (string) $supportPhone,
+            '{EMPRESA}'         => $this->companyProfile->companyName(),
+            '{SOPORTE_WA}'      => $supportPhone,
             '{TICKET_ID}'       => $ticket->numero,
             '{TIPO_TICKET}'     => SupportTicket::tipoLabel($ticket->tipo),
             '{ESTADO_TICKET}'   => SupportTicket::estadoLabel($ticket->estado),
@@ -671,9 +670,7 @@ class WhatsappEventService
             ? $fecha->format('d/m/Y')
             : 'Por coordinar';
 
-        $supportPhone = config('services.whatsapp.support_phone')
-            ?: $crm->test_phone
-            ?: '';
+        $supportPhone = $this->resolveSupportPhone($crm);
 
         $tecnico = $installation->tecnico ?? $installation->user;
 
@@ -687,9 +684,20 @@ class WhatsappEventService
             '{TECNICO_NOMBRE}'        => (string) ($tecnico?->name ?? 'Por asignar'),
             '{ORDEN_INSTALACION_ID}'  => $installation->ot_code
                 ?? InstallationCode::legacyClientCode($client),
-            '{EMPRESA}'               => (string) config('services.whatsapp.company_name', 'GO! Fibra Óptica'),
-            '{SOPORTE_WA}'            => (string) $supportPhone,
+            '{EMPRESA}'               => $this->companyProfile->companyName(),
+            '{SOPORTE_WA}'            => $supportPhone,
         ];
+    }
+
+    private function resolveSupportPhone($crm): string
+    {
+        $phone = trim($this->companyProfile->supportPhone());
+
+        if ($phone !== '') {
+            return $phone;
+        }
+
+        return (string) ($crm->test_phone ?? '');
     }
 
     private function logSkippedProspect(

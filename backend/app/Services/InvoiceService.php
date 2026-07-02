@@ -15,6 +15,7 @@ class InvoiceService
         private readonly BillingSettingsService $settingsService,
         private readonly BillingCycleService $cycleService,
         private readonly BillingCycleCatalogService $catalog,
+        private readonly CompanyProfileService $companyProfile,
     ) {}
 
     public function stats(): array
@@ -380,13 +381,7 @@ class InvoiceService
             ? "Primer cobro proporcional por instalación — {$planNombre}"
             : "Servicio mensual de Internet — {$planNombre}";
 
-        $item['empresa'] = [
-            'nombre'    => 'GO Systems',
-            'subtitulo' => 'Sistema ERP ISP',
-            'ruc'       => null,
-            'direccion' => null,
-            'telefono'  => null,
-        ];
+        $item['empresa'] = $this->companyProfile->invoiceCompanyBlock();
         $item['cliente_detalle'] = [
             'id'              => $client?->id,
             'nombre'          => $client?->nombre_completo,

@@ -335,9 +335,9 @@ export const GENERAL_HUB_SECTIONS = /** @type {SettingsCatalogSection[]} */ ([
         roles: ['admin'],
       },
       {
-        title: 'Branding',
-        description: 'Logo, portada del sidebar y apariencia visual.',
-        to: '/ajustes/personalizacion',
+        title: 'Mi Empresa',
+        description: 'Perfil corporativo, logos, PWA y apariencia visual.',
+        to: '/ajustes/empresa',
         icon: 'appearance',
         roles: ['admin'],
       },

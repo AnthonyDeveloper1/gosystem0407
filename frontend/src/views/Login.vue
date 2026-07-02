@@ -2,10 +2,12 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
-import peruFlag from '@/assets/peru-flag.svg'
+import { useBrandingStore } from '@/store/branding'
+import PwaInstallBottomBanner from '@/components/pwa/PwaInstallBottomBanner.vue'
 
 const router = useRouter()
 const auth = useAuthStore()
+const brandingStore = useBrandingStore()
 
 const form = reactive({ login: '', password: '' })
 const loading = ref(false)
@@ -18,6 +20,7 @@ onMounted(() => {
   if (!auth.token) {
     auth.clearSession()
   }
+  brandingStore.loadBranding()
 })
 
 function normalizeLoginInput(raw) {
@@ -70,12 +73,18 @@ async function handleLogin() {
       <div class="login-brand__inner relative z-10 flex flex-col justify-center flex-1 px-10 xl:px-14 2xl:px-16 py-12 max-w-2xl">
         <div class="flex items-center gap-4 mb-10">
           <div class="login-logo">
-            <svg class="w-7 h-7 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+            <img
+              v-if="brandingStore.loginBrandLogoUrl"
+              :src="brandingStore.loginBrandLogoUrl"
+              alt=""
+              class="login-logo__img"
+            />
+            <svg v-else class="w-7 h-7 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
               <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </div>
           <div>
-            <p class="text-white font-bold text-xl leading-tight tracking-tight">GO Systems</p>
+            <p class="text-white font-bold text-xl leading-tight tracking-tight">{{ brandingStore.companyName }}</p>
             <p class="login-brand__eyebrow">Portal administrativo</p>
           </div>
         </div>
@@ -94,33 +103,23 @@ async function handleLogin() {
     <!-- Formulario (40–42%) -->
     <main class="login-form-panel flex-1 lg:w-[42%] xl:w-[40%] flex flex-col justify-center min-h-screen px-5 sm:px-8 py-8">
       <div class="w-full max-w-[440px] mx-auto">
-        <!-- Header móvil compacto -->
-        <div class="flex items-center gap-3 mb-8 sm:hidden">
-          <div class="login-logo login-logo--sm">
-            <svg class="w-5 h-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
-            </svg>
+        <div class="login-header">
+          <div class="login-header__logo-wrap">
+            <img
+              v-if="brandingStore.loginLogoUrl"
+              :src="brandingStore.loginLogoUrl"
+              alt="Logo"
+              class="login-header__logo-img"
+            />
+            <div v-else class="login-header__logo login-logo login-logo--sm">
+              <svg class="w-6 h-6 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </div>
           </div>
-          <div>
-            <p class="text-gray-900 font-bold text-base">GO Systems</p>
-            <p class="text-gray-400 text-[10px]">Sistema ERP · ISP · WISP · FTTH</p>
-          </div>
-        </div>
-
-        <div class="mb-6">
-          <h2 class="text-[1.625rem] font-bold text-gray-900 tracking-tight leading-tight">Iniciar sesión</h2>
-          <p class="text-sm text-gray-500 mt-1">Accede a tu panel administrativo</p>
+          <h2 class="login-header__title">{{ brandingStore.displayLoginTitle }}</h2>
+          <p class="login-header__subtitle">{{ brandingStore.displayLoginSubtitle }}</p>
           <div class="login-accent-line" aria-hidden="true" />
-        </div>
-
-        <!-- País / moneda -->
-        <div class="country-card">
-          <img :src="peruFlag" alt="Bandera de Perú" class="country-card__flag" width="32" height="32" />
-          <div class="country-card__text min-w-0 flex-1">
-            <p class="text-[13px] font-semibold text-gray-800 leading-tight">Perú · PEN (S/)</p>
-            <p class="text-[11px] text-gray-400 leading-tight mt-0.5">Moneda fija del sistema</p>
-          </div>
-          <span class="country-card__badge">FIJO</span>
         </div>
 
         <Transition name="fade">
@@ -133,14 +132,6 @@ async function handleLogin() {
         </Transition>
 
         <form @submit.prevent="handleLogin" class="login-form" novalidate>
-          <div class="field">
-            <label class="field__label">Perfil de acceso</label>
-            <select disabled class="login-input login-input--disabled" tabindex="-1">
-              <option>Perfil automático según usuario</option>
-            </select>
-            <p class="field__hint">Se asignará según tu cuenta al ingresar.</p>
-          </div>
-
           <div class="field">
             <label class="field__label">DNI o correo</label>
             <input
@@ -220,16 +211,13 @@ async function handleLogin() {
             </svg>
             Conexión segura · SSL
           </p>
-          <p class="login-footer__copy">&copy; 2026 GO Systems</p>
+          <p class="login-footer__copy">&copy; {{ new Date().getFullYear() }} GO Systems</p>
           <p class="login-footer__tagline">Sistema ERP para ISP / WISP / Fibra Óptica</p>
-          <p class="login-footer__legal">
-            <a href="#" @click.prevent>Términos y Condiciones</a>
-            <span aria-hidden="true">·</span>
-            <a href="#" @click.prevent>Política de Privacidad</a>
-          </p>
         </footer>
       </div>
     </main>
+
+    <PwaInstallBottomBanner />
   </div>
 </template>
 
@@ -325,6 +313,15 @@ async function handleLogin() {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.login-logo__img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 0.35rem;
+  background: rgba(255, 255, 255, 0.95);
 }
 
 .login-logo--sm {
@@ -374,45 +371,57 @@ async function handleLogin() {
   background: var(--go-bg);
 }
 
+.login-header {
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+
+.login-header__logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 1rem;
+}
+
+.login-header__logo {
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.login-header__logo-img {
+  width: 3.5rem;
+  height: 3.5rem;
+  border-radius: 1rem;
+  object-fit: contain;
+  border: 1px solid #e5e7eb;
+  background: #fff;
+  padding: 0.35rem;
+}
+
+.login-header__title {
+  margin: 0;
+  font-size: 1.625rem;
+  font-weight: 700;
+  color: #111827;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.login-header__subtitle {
+  margin: 0.35rem 0 0;
+  font-size: 0.875rem;
+  color: #6b7280;
+}
+
 .login-accent-line {
   width: 2.5rem;
   height: 3px;
   border-radius: 9999px;
   background: linear-gradient(90deg, var(--go-primary), var(--go-primary-hover));
-  margin-top: 0.875rem;
-}
-
-.country-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  background: #fff;
-  border: 1px solid #e8eaed;
-  border-radius: 0.75rem;
-  padding: 0.625rem 0.875rem;
-  margin-bottom: 1.25rem;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-}
-
-.country-card__flag {
-  width: 2rem;
-  height: 2rem;
-  border-radius: 0.375rem;
-  border: 1px solid #e5e7eb;
-  object-fit: cover;
-  flex-shrink: 0;
-  display: block;
-}
-
-.country-card__badge {
-  font-size: 0.5625rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: #9ca3af;
-  background: #f3f4f6;
-  padding: 0.2rem 0.5rem;
-  border-radius: 0.375rem;
-  flex-shrink: 0;
+  margin: 0.875rem auto 0;
 }
 
 .login-error {
@@ -442,12 +451,6 @@ async function handleLogin() {
   margin-bottom: 0.375rem;
 }
 
-.field__hint {
-  font-size: 0.6875rem;
-  color: #9ca3af;
-  margin-top: 0.25rem;
-}
-
 .login-input {
   width: 100%;
   background: #fff;
@@ -467,12 +470,6 @@ async function handleLogin() {
   outline: none;
   border-color: var(--go-primary);
   box-shadow: 0 0 0 3px var(--go-primary-glow);
-}
-
-.login-input--disabled {
-  background: #f8f9fb;
-  color: #6b7280;
-  cursor: not-allowed;
 }
 
 .login-submit {
@@ -515,26 +512,6 @@ async function handleLogin() {
   font-size: 0.6875rem;
   color: #9ca3af;
   margin-top: 0.125rem;
-}
-
-.login-footer__legal {
-  font-size: 0.6875rem;
-  color: #adb5bd;
-  margin-top: 0.5rem;
-}
-
-.login-footer__legal a {
-  color: #9ca3af;
-  text-decoration: none;
-  transition: color 0.15s;
-}
-
-.login-footer__legal a:hover {
-  color: var(--go-primary);
-}
-
-.login-footer__legal span {
-  margin: 0 0.35rem;
 }
 
 .fade-enter-active,

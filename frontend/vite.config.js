@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { VitePWA } from 'vite-plugin-pwa'
 import { fileURLToPath, URL } from 'node:url'
 
 const apiProxy = {
@@ -18,11 +19,85 @@ const allowedHosts = [
   '.gofibra.pe',
   'localhost',
   '127.0.0.1',
+  '192.168.120.4',
   '192.168.120.40',
 ]
 
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      injectRegister: 'auto',
+      manifest: false,
+      devOptions: {
+        enabled: true,
+        navigateFallback: 'index.html',
+      },
+      workbox: {
+        navigateFallback: '/index.html',
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-cache',
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
+          {
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'gstatic-fonts-cache',
+              expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
+          {
+            urlPattern: /\/login$/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'login-page-cache',
+              networkTimeoutSeconds: 5,
+            },
+          },
+          {
+            urlPattern: /\/api\/manifest\.webmanifest/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'pwa-manifest-cache',
+              networkTimeoutSeconds: 5,
+            },
+          },
+          {
+            urlPattern: /\/api\/branding/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'api-branding-cache',
+              networkTimeoutSeconds: 5,
+            },
+          },
+          {
+            urlPattern: /\/storage\/branding\/pwa-icons\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'pwa-icons-cache',
+              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+          {
+            urlPattern: /\/storage\//,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'storage-cache',
+              expiration: { maxEntries: 50, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            },
+          },
+        ],
+      },
+    }),
+  ],
 
   resolve: {
     alias: {

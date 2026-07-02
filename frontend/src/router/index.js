@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
+import { useBrandingStore } from '@/store/branding'
 import { buildPlaceholderRoutes } from '@/router/placeholderRoutes'
 
 const ROLES = {
@@ -190,10 +191,14 @@ const routes = [
         meta: { roles: ['admin'] },
       },
       {
-        path: 'ajustes/personalizacion',
-        name: 'AjustesPersonalizacion',
-        component: () => import('@/views/ajustes/AppearanceSettings.vue'),
+        path: 'ajustes/empresa',
+        name: 'AjustesEmpresa',
+        component: () => import('@/views/ajustes/CompanyProfileSettings.vue'),
         meta: { roles: ['admin'] },
+      },
+      {
+        path: 'ajustes/personalizacion',
+        redirect: (to) => ({ path: '/ajustes/empresa', query: { ...to.query, tab: 'apariencia' } }),
       },
       {
         path: 'ajustes/metas-ventas',
@@ -500,7 +505,12 @@ const router = createRouter({
 
 router.beforeEach(async (to, _from, next) => {
   const auth = useAuthStore()
+  const brandingStore = useBrandingStore()
   auth.syncFromStorage()
+
+  if (!brandingStore.loaded) {
+    await brandingStore.loadBranding()
+  }
 
   if (to.meta.requiresGuest) {
     if (auth.token) {

@@ -3,9 +3,11 @@ import { createPinia } from 'pinia'
 import PrimeVue from 'primevue/config'
 import Aura from '@primevue/themes/aura'
 import ToastService from 'primevue/toastservice'
+import { registerSW } from 'virtual:pwa-register'
 
 import App from './App.vue'
 import router from './router'
+import { usePwaInstallStore } from '@/store/pwaInstall'
 
 /* GO Systems — design system (orden de cascada) */
 import './assets/tokens.css'
@@ -24,10 +26,15 @@ import './assets/modules/tecnico-portal.css'
 import './assets/modules/tecnico-instalacion-fase.css'
 import './assets/pages/auth.css'
 import './assets/components/toast.css'
+import './assets/components/pwa-install.css'
 
 const app = createApp(App)
+const pinia = createPinia()
 
-app.use(createPinia())
+app.use(pinia)
+
+usePwaInstallStore().bindWindowEvents()
+
 app.use(router)
 app.use(PrimeVue, {
   theme: {
@@ -36,5 +43,7 @@ app.use(PrimeVue, {
   },
 })
 app.use(ToastService)
+
+registerSW({ immediate: true })
 
 app.mount('#app')

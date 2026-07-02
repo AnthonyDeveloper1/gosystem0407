@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import Sidebar from './Sidebar.vue'
 import Topbar from './Topbar.vue'
+import PwaInstallBottomBanner from '@/components/pwa/PwaInstallBottomBanner.vue'
 import { useBrandingStore } from '@/store/branding'
 import { useAuthStore } from '@/store/auth'
 
@@ -42,6 +43,8 @@ onMounted(() => {
         </RouterView>
       </main>
     </div>
+
+    <PwaInstallBottomBanner />
   </div>
 </template>
 

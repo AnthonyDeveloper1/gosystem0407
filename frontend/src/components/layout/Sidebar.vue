@@ -7,6 +7,7 @@ import { useBrandingStore } from '@/store/branding'
 import { getMenuForUser, ROLE_LABELS } from '@/lib/menu'
 import installationsApi from '@/services/installations'
 import MenuItem from './MenuItem.vue'
+import PwaInstallSection from '@/components/pwa/PwaInstallSection.vue'
 
 defineProps({ open: Boolean })
 defineEmits(['close'])
@@ -150,12 +151,18 @@ function sectionBadge(section) {
   >
     <div class="isp-sidebar__logo">
       <div class="isp-sidebar__logo-mark" aria-hidden="true">
-        <svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
+        <img
+          v-if="brandingStore.sidebarMarkLogoUrl"
+          :src="brandingStore.sidebarMarkLogoUrl"
+          alt=""
+          class="isp-sidebar__logo-img"
+        />
+        <svg v-else class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">
           <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
         </svg>
       </div>
       <div class="isp-sidebar__logo-text">
-        <p class="isp-sidebar__logo-title">GO Systems</p>
+        <p class="isp-sidebar__logo-title">{{ brandingStore.companyName }}</p>
         <p class="isp-sidebar__logo-sub">& Technology</p>
       </div>
       <button
@@ -201,6 +208,8 @@ function sectionBadge(section) {
       />
     </nav>
 
+    <PwaInstallSection variant="sidebar" />
+
     <div class="isp-sidebar__footer">
       <p>v1.0.0 — GO Systems ISP</p>
     </div>
@@ -235,6 +244,15 @@ function sectionBadge(section) {
   color: var(--go-primary);
   border: 1px solid rgba(22, 119, 255, 0.25);
   flex-shrink: 0;
+  overflow: hidden;
+}
+
+.isp-sidebar__logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 0.15rem;
+  background: #fff;
 }
 
 .isp-sidebar__logo-title {

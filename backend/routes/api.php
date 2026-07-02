@@ -4,6 +4,7 @@ use App\Http\Controllers\ActiveClientController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BackupController;
 use App\Http\Controllers\BrandingController;
+use App\Http\Controllers\CompanyProfileController;
 use App\Http\Controllers\BillingController;
 use App\Http\Controllers\ClientActionLogController;
 use App\Http\Controllers\ClientContractController;
@@ -40,6 +41,8 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::post('/login', [AuthController::class, 'login']);
+Route::get('/branding', [BrandingController::class, 'show']);
+Route::get('/manifest.webmanifest', [BrandingController::class, 'manifest']);
 
 Route::middleware('auth:sanctum')->group(function () {
 
@@ -52,7 +55,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/me/avatar', [AuthController::class, 'deleteAvatar']);
 
     Route::get('/app-config', [SettingsController::class, 'publicConfig']);
-    Route::get('/branding', [BrandingController::class, 'show']);
 
     Route::middleware('role:vendedora,admin,supervisor,atencion_cliente')->group(function () {
         Route::get('evidence/capabilities', [ClientEvidenceController::class, 'capabilities']);
@@ -358,5 +360,17 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::post('branding/sidebar-cover', [BrandingController::class, 'updateSidebarCover']);
         Route::delete('branding/sidebar-cover', [BrandingController::class, 'removeSidebarCover']);
+        Route::put('branding/login', [BrandingController::class, 'updateLoginBranding']);
+        Route::post('branding/login-logo', [BrandingController::class, 'updateLoginLogo']);
+        Route::delete('branding/login-logo', [BrandingController::class, 'removeLoginLogo']);
+        Route::post('branding/login-brand-logo', [BrandingController::class, 'updateLoginBrandLogo']);
+        Route::delete('branding/login-brand-logo', [BrandingController::class, 'removeLoginBrandLogo']);
+        Route::post('branding/erp-logo', [BrandingController::class, 'updateErpLogo']);
+        Route::delete('branding/erp-logo', [BrandingController::class, 'removeErpLogo']);
+        Route::post('branding/portal-logo', [BrandingController::class, 'updatePortalLogo']);
+        Route::delete('branding/portal-logo', [BrandingController::class, 'removePortalLogo']);
+        Route::post('branding/pwa-icon', [BrandingController::class, 'updatePwaIcon']);
+        Route::delete('branding/pwa-icon', [BrandingController::class, 'removePwaIcon']);
+        Route::put('company-profile', [CompanyProfileController::class, 'update']);
     });
 });
