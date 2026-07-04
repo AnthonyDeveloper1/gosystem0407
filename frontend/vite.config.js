@@ -29,6 +29,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
+      filename: 'gosystems-sw.js',
       manifest: false,
       devOptions: {
         enabled: true,

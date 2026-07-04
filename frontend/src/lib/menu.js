@@ -268,16 +268,8 @@ export const GENERAL_HUB_SECTIONS = /** @type {SettingsCatalogSection[]} */ ([
         roles: ['admin', 'supervisor'],
       },
       {
-        title: 'PPPoE',
-        description: 'Sesiones y perfiles de acceso PPPoE.',
-        to: '/mikrotik/pppoe',
-        icon: 'network',
-        placeholder: true,
-        roles: ['admin'],
-      },
-      {
-        title: 'Perfiles PPPoE',
-        description: 'Planes de velocidad y perfiles de servicio.',
+        title: 'Planes',
+        description: 'Planes de internet, velocidades, precios y perfiles de servicio.',
         to: '/configuracion/routers/catalogos/planes',
         icon: 'layers',
         roles: ['admin'],

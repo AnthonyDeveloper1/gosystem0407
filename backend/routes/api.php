@@ -125,6 +125,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('instalaciones/{client}/evidencias', [TechnicianPortalController::class, 'completarEvidencias']);
         Route::get('instalaciones/{client}/onu-preview', [TechnicianPortalController::class, 'onuPreview']);
         Route::post('instalaciones/{client}/preinstalar', [TechnicianPortalController::class, 'preinstalar']);
+        Route::post('instalaciones/{client}/verificar-preinstalacion', [TechnicianPortalController::class, 'verificarPreinstalacion']);
+        Route::post('instalaciones/{client}/desvincular-onu', [TechnicianPortalController::class, 'desvincularOnu']);
         Route::get('instalaciones/{client}/preinstalacion', [TechnicianPortalController::class, 'estadoPreinstalacion']);
         Route::post('instalaciones/{client}/finalizar', [TechnicianPortalController::class, 'finalizar']);
         Route::post('instalaciones/{client}/instalar', [TechnicianPortalController::class, 'instalar']);
@@ -280,6 +282,17 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('dashboard', [SmartoltController::class, 'dashboard']);
         Route::get('summary', [SmartoltController::class, 'summary']);
         Route::get('configured-onus', [SmartoltController::class, 'configuredOnus']);
+        Route::get('configured-onus/{externalId}/detail', [SmartoltController::class, 'configuredOnuDetail']);
+        Route::post('configured-onus/{externalId}/tr069-admin', [SmartoltController::class, 'configuredOnuTr069Admin']);
+        Route::get('configured-onus/{externalId}/tr069-config', [SmartoltController::class, 'configuredOnuTr069Config']);
+        Route::post('configured-onus/{externalId}/wifi', [SmartoltController::class, 'configuredOnuWifi']);
+        Route::post('configured-onus/{externalId}/pppoe', [SmartoltController::class, 'configuredOnuPppoe']);
+        Route::get('configured-onus/{externalId}/graphs', [SmartoltController::class, 'configuredOnuGraph']);
+        Route::post('configured-onus/{externalId}/reboot', [SmartoltController::class, 'configuredOnuReboot']);
+        Route::post('configured-onus/{externalId}/resync', [SmartoltController::class, 'configuredOnuResync']);
+        Route::post('configured-onus/{externalId}/disable', [SmartoltController::class, 'configuredOnuDisable']);
+        Route::post('configured-onus/{externalId}/enable', [SmartoltController::class, 'configuredOnuEnable']);
+        Route::delete('configured-onus/{externalId}', [SmartoltController::class, 'configuredOnuDelete']);
         Route::get('unauthorized-onus', [SmartoltController::class, 'unauthorizedOnus']);
         Route::post('pending-onus/{sn}/authorize', [SmartoltController::class, 'authorizePendingOnu']);
     });

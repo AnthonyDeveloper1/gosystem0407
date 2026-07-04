@@ -47,7 +47,7 @@ class InstallationSmartoltService
      * @param  array<string, mixed>  $input
      * @return array<string, mixed>
      */
-    public function linkOnu(Installation $installation, array $input): array
+    public function linkOnu(Installation $installation, array $input, ?array $resolvedOnu = null): array
     {
         $this->assertInstallationAllowsSmartolt($installation);
 
@@ -60,7 +60,11 @@ class InstallationSmartoltService
             throw new RuntimeException('Debe indicar el SN/MAC de la ONU.');
         }
 
-        $onu = $this->smartoltPortal->findOnuBySnForInstall($sn, true);
+        $onu = $resolvedOnu;
+        if ($onu === null) {
+            $onu = $this->smartoltPortal->findOnuBySnForInstall($sn, false)
+                ?? $this->smartoltPortal->findOnuBySnForInstall($sn, true);
+        }
         if ($onu === null) {
             throw new RuntimeException(
                 "La ONU {$sn} no está pendiente ni autorizada en SmartOLT. Verifique el SN o autorícela en el portal SmartOLT."
@@ -72,7 +76,9 @@ class InstallationSmartoltService
             $canonicalSn = OnuSerialNormalizer::primary($sn);
         }
 
-        $stillPending = $this->smartoltPortal->findPendingOnuBySn($canonicalSn, true) !== null;
+        $stillPending = ($onu['lookup_source'] ?? '') === 'pending'
+            || (($onu['already_authorized'] ?? false) !== true
+                && $this->smartoltPortal->findPendingOnuBySn($canonicalSn, false) !== null);
         $alreadyAuthorized = ! $stillPending && ($onu['already_authorized'] ?? false) === true;
         $authorizedAt = $alreadyAuthorized ? $this->resolveAuthorizationTimestamp($onu) : null;
 
@@ -320,8 +326,19 @@ class InstallationSmartoltService
         $oltId = (string) ($installation->smartolt_olt_id ?? '');
         $board = (string) ($installation->smartolt_board ?? '');
         $port = (string) ($installation->smartolt_port ?? '');
+        $knownPending = is_array($input['known_pending'] ?? null) ? $input['known_pending'] : null;
 
-        $configured = $this->smartoltPortal->findConfiguredOnuBySnLive($sn, $oltId, $board, $port);
+        $configured = null;
+        if ($knownPending === null) {
+            if ($oltId !== '' && $board !== '' && $port !== '') {
+                $configured = $this->smartoltPortal->findAuthorizedOnuLiveByPon($sn, $oltId, $board, $port);
+            }
+
+            if ($configured === null) {
+                $configured = $this->smartoltPortal->findConfiguredOnuBySn($sn, false);
+            }
+        }
+
         if ($configured !== null) {
             if ($installation->smartolt_authorized_at === null) {
                 $installation->update([
@@ -347,7 +364,10 @@ class InstallationSmartoltService
             ];
         }
 
-        $pending = $this->smartoltPortal->findPendingOnuBySn($sn, true);
+        $pending = $knownPending ?? $this->smartoltPortal->findPendingOnuBySn($sn, false);
+        if ($pending === null) {
+            $pending = $this->smartoltPortal->findPendingOnuBySn($sn, true);
+        }
 
         if ($pending !== null) {
             if ($installation->smartolt_authorized_at !== null) {
@@ -359,7 +379,7 @@ class InstallationSmartoltService
                 $installation = $installation->fresh();
             }
 
-            return $this->performPendingOnuAuthorization($installation, $sn, $input, $skipSideEffects);
+            return $this->performPendingOnuAuthorization($installation, $sn, $input, $skipSideEffects, $pending);
         }
 
         if ($installation->smartolt_authorized_at !== null) {
@@ -378,6 +398,7 @@ class InstallationSmartoltService
         string $sn,
         array $input,
         bool $skipSideEffects = false,
+        ?array $pending = null,
     ): array {
         $installation->loadMissing('client:id,nombres,apellidos,direccion');
 
@@ -390,6 +411,7 @@ class InstallationSmartoltService
             'address_or_comment'      => $input['address_or_comment']
                 ?? $installation->client?->direccion,
             'external_id'             => $input['external_id'] ?? $sn,
+            'known_pending'           => $pending,
         ];
 
         $result = $this->smartoltPortal->authorizePendingOnu($sn, $authorizeInput);

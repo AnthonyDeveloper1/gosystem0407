@@ -25,6 +25,7 @@ frontend/.env.*
 Thumbs.db
 .idea/
 .vscode/
+.cursor/
 *.log
 # Archivos de entorno / claves
 .env
@@ -89,5 +90,6 @@ frontend/backups/
 backups/
 frontend/dist-build-smartolt/
 frontend/dist-smartolt-temp/
+frontend/dist-*/
 **/*.backup-*
 **/id

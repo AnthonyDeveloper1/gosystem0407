@@ -337,4 +337,132 @@ class SmartoltSettingsService
 
         return str_repeat('*', 12) . substr($apiKey, -4);
     }
+
+    public static function sanitizeAuthorizeField(?string $value, int $maxLength = 500): ?string
+    {
+        $text = trim((string) ($value ?? ''));
+        if ($text === '') {
+            return null;
+        }
+
+        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $text);
+        if (is_string($ascii) && $ascii !== '') {
+            $text = $ascii;
+        }
+
+        $text = str_replace(['#', '°'], '', $text);
+        $text = preg_replace('/[^\p{L}\p{N}\s.,()\-\/]/u', '', $text) ?? '';
+        $text = preg_replace('/\s+/u', ' ', trim($text)) ?? '';
+
+        if ($text === '') {
+            return null;
+        }
+
+        return mb_substr($text, 0, max(1, $maxLength));
+    }
+
+    public function defaultAuthorizationFallbackOnuType(string $oltId, string $onuType): ?string
+    {
+        $onuType = strtoupper(trim($onuType));
+        if ($onuType === '') {
+            return null;
+        }
+
+        if (str_starts_with($onuType, 'HG8145')) {
+            return (string) preg_replace('/^HG/', 'EG', $onuType);
+        }
+
+        if (str_starts_with($onuType, 'HS8145')) {
+            return (string) preg_replace('/^HS/', 'EG', $onuType);
+        }
+
+        if (str_starts_with($onuType, 'ZTEG')) {
+            return 'F660';
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function resolveProvisioningConfigForInstallation(?\App\Models\Installation $installation = null): array
+    {
+        return $this->resolveProvisioningConfigForOlt($installation?->smartolt_olt_id);
+    }
+
+    /**
+     * Resuelve la configuración de aprovisionamiento según el OLT.
+     *
+     * @return array<string, mixed>
+     */
+    public function resolveProvisioningConfigForOlt(?string $oltId = null): array
+    {
+        $config = $this->getProvisioningConfig();
+        $override = $this->findOltProvisioningOverride($oltId);
+
+        if (is_array($override)) {
+            if (! empty($override['mgmt_vlan_id'])) {
+                $config['mgmt_vlan_id'] = (string) $override['mgmt_vlan_id'];
+            }
+            if (! empty($override['mgmt_vlan_name'])) {
+                $config['mgmt_vlan_name'] = (string) $override['mgmt_vlan_name'];
+            }
+            if (! empty($override['tr069_profile'])) {
+                $config['tr069_profile'] = (string) $override['tr069_profile'];
+            }
+        }
+
+        return $config;
+    }
+
+    /**
+     * Overrides de aprovisionamiento por OLT (VLAN de gestión TR-069).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function defaultOltProvisioningOverrides(): array
+    {
+        return [
+            [
+                'olt_id'         => '1',
+                'mgmt_vlan_id'   => '2002',
+                'mgmt_vlan_name' => 'TR069_MA5800',
+            ],
+            [
+                'olt_id'         => '6',
+                'mgmt_vlan_id'   => '3002',
+                'mgmt_vlan_name' => 'TR069_MA5608T',
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findOltProvisioningOverride(?string $oltId, ?SmartoltSetting $setting = null): ?array
+    {
+        $oltId = trim((string) $oltId);
+        if ($oltId === '') {
+            return null;
+        }
+
+        $setting ??= $this->get();
+        $custom = $setting->provisioning_config['olt_overrides'] ?? null;
+        $overrides = is_array($custom) && $custom !== []
+            ? $custom
+            : $this->defaultOltProvisioningOverrides();
+
+        foreach ($overrides as $override) {
+            if (! is_array($override)) {
+                continue;
+            }
+
+            if ((string) ($override['olt_id'] ?? '') === $oltId) {
+                return $override;
+            }
+        }
+
+        return null;
+    }
 }

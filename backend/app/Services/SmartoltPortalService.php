@@ -18,9 +18,9 @@ class SmartoltPortalService
 
     private const MAX_GET_ALL_ONUS_PER_HOUR = 15;
 
-    private const CACHE_CONFIGURED = 'smartolt.portal.configured_onus.v4';
+    private const CACHE_CONFIGURED = 'smartolt.portal.configured_onus.v5';
 
-    private const CACHE_STALE = 'smartolt.portal.configured_onus.stale';
+    private const CACHE_STALE = 'smartolt.portal.configured_onus.stale.v5';
 
     private const CACHE_META = 'smartolt.portal.cache_meta';
 
@@ -48,6 +48,10 @@ class SmartoltPortalService
 
     private const SET_MGMT_IP_DHCP_PATH = '/api/onu/set_onu_mgmt_ip_dhcp';
 
+    private const SET_MGMT_IP_INACTIVE_PATH = '/api/onu/set_onu_mgmt_ip_inactive';
+
+    private const SET_MGMT_IP_STATIC_PATH = '/api/onu/set_onu_mgmt_ip_static';
+
     private const SET_WAN_PPPOE_PATH = '/api/onu/set_onu_wan_mode_pppoe';
 
     private const RESYNC_CONFIG_PATH = '/api/onu/resync_config';
@@ -58,11 +62,23 @@ class SmartoltPortalService
 
     private const GET_ONU_STATUS_PATH = '/api/onu/get_onu_status';
 
+    private const GET_ONU_SPEED_PROFILES_PATH = '/api/onu/get_onu_speed_profiles';
+
+    private const GET_ONU_TRAFFIC_GRAPH_PATH = '/api/onu/get_onu_traffic_graph';
+
+    private const GET_ONU_SIGNAL_GRAPH_PATH = '/api/onu/get_onu_signal_graph';
+
+    private const GET_ONU_ADMIN_STATUS_PATH = '/api/onu/get_onu_administrative_status';
+
     private const GET_FULL_STATUS_PATH = '/api/onu/get_onu_full_status_info';
 
     private const GET_ONU_DETAILS_PATH = '/api/onu/get_onu_details';
 
     private const REBOOT_ONU_PATH = '/api/onu/reboot';
+
+    private const DISABLE_ONU_PATH = '/api/onu/disable';
+
+    private const ENABLE_ONU_PATH = '/api/onu/enable';
 
     private const DELETE_ONU_PATH = '/api/onu/delete';
 
@@ -101,8 +117,8 @@ class SmartoltPortalService
 
         $configured = $this->getConfiguredOnusPayload($refresh);
         $rawItems = $configured['raw_items'] ?? [];
-        $liveRefresh = ($configured['cache_meta']['source'] ?? null) === 'live';
-        $unauthorized = $this->getPendingOnusPayload(false);
+        // Explicit refresh always reloads pending live; passive dashboard keeps pending cache.
+        $unauthorized = $this->getPendingOnusPayload($refresh);
 
         $summary = $this->assembleSummaryFromConfigured($configured, $rawItems);
         $summary['waiting_authorization'] = $unauthorized['total'];
@@ -140,6 +156,927 @@ class SmartoltPortalService
         unset($payload['raw_items'], $payload['summary']);
 
         return $payload;
+    }
+
+    /**
+     * Ficha operativa de una ONU configurada (panel SmartOLT).
+     *
+     * @return array<string, mixed>
+     */
+    public function getConfiguredOnuDetail(string $externalId, bool $refresh = false): array
+    {
+        $this->assertIntegrationReady();
+
+        $externalId = $this->sanitizeOnuExternalId($externalId);
+        if ($externalId === '') {
+            throw new RuntimeException('Identificador de ONU inválido.');
+        }
+
+        $listItem = $this->searchConfiguredItemInPayload(Cache::get(self::CACHE_CONFIGURED), $externalId)
+            ?? $this->searchConfiguredItemInPayload(Cache::get(self::CACHE_STALE), $externalId);
+
+        $resolvedId = $this->sanitizeOnuExternalId((string) (
+            $listItem['id']
+            ?? $listItem['sn']
+            ?? $externalId
+        ));
+
+        $detailsBody = $this->getOnuDetails($resolvedId);
+        $detailsRow = $this->extractOnuDetailsRow($detailsBody);
+
+        $fullStatusBody = null;
+        $notice = null;
+
+        if ($detailsBody === null && $listItem === null) {
+            throw new RuntimeException('ONU no encontrada en SmartOLT ni en la lista configurada.');
+        }
+
+        if ($detailsBody === null) {
+            $notice = 'No se pudo consultar get_onu_details en SmartOLT. Mostrando datos de la lista.';
+        }
+
+        if ($refresh) {
+            $fullStatusBody = $this->getOnuFullStatusInfo($resolvedId);
+            if ($fullStatusBody === null) {
+                $notice = $notice
+                    ? $notice.' No se pudo obtener el estado en vivo.'
+                    : 'No se pudo obtener el estado en vivo desde SmartOLT.';
+            }
+        }
+
+        $onuStatusBody = $refresh ? $this->getOnuStatus($resolvedId) : null;
+        $speedProfilesBody = $this->getOnuSpeedProfiles($resolvedId);
+        $adminStatusBody = $refresh ? $this->getOnuAdministrativeStatus($resolvedId) : null;
+
+        $sources = array_values(array_filter([
+            is_array($listItem) ? $listItem : null,
+            $detailsRow,
+            is_array($detailsBody) ? $detailsBody : null,
+        ]));
+
+        $signalRaw = [];
+        foreach ($sources as $source) {
+            $signalRaw = array_merge($signalRaw, $source);
+        }
+
+        if (is_array($fullStatusBody)) {
+            $liveOnu = $this->fullStatusBodyToLinkableOnu($fullStatusBody, $resolvedId);
+            if (is_array($liveOnu)) {
+                foreach (['signal_1310', 'signal_1490', 'signal'] as $field) {
+                    if (($liveOnu[$field] ?? null) !== null && $liveOnu[$field] !== '') {
+                        $signalRaw[$field] = $liveOnu[$field];
+                    }
+                }
+            }
+        }
+
+        $dualRx = $this->resolveDualRxSignal($signalRaw);
+        $operationalStatus = $this->resolveOperationalStatus($detailsRow !== [] ? $detailsRow : (is_array($listItem) ? $listItem : []));
+        $hasSignal = (bool) ($dualRx['has_reading'] ?? false);
+        $statusLabel = $this->normalizeOnuStatusLabel($operationalStatus, $hasSignal);
+        $fullStatusText = is_array($fullStatusBody)
+            ? trim((string) ($fullStatusBody['full_status_info'] ?? ''))
+            : '';
+        $parsedWan = $this->parseDetailFieldsFromFullStatus($fullStatusText);
+        $tr069Context = $this->extractTr069HealthContext(
+            $detailsBody,
+            (string) $this->pickDetailValue($sources, ['onu_type', 'onu_type_name', 'onu_model']),
+        );
+
+        $onuDbm = $dualRx['onu']['dbm'] ?? null;
+        $oltDbm = $dualRx['olt']['dbm'] ?? null;
+        $onuTypeId = $this->pickDetailValue($sources, ['onu_type_id']);
+        $onuTypeName = $this->pickDetailValue($sources, ['onu_type', 'onu_type_name', 'onu_model']);
+        $vlanForMode = $this->pickDetailValue($sources, ['vlan', 'user_vlan']);
+        $onuModeBase = $this->pickDetailValue($sources, ['onu_mode', 'mode', 'onu_operation_mode']);
+        $onuModeDisplay = $onuModeBase;
+        if ($onuModeBase !== null && $vlanForMode !== null) {
+            $onuModeDisplay = "{$onuModeBase} - WAN vlan:{$vlanForMode}";
+        }
+        $wanStatus = $parsedWan['wan_status']
+            ?? $this->pickDetailValue($sources, ['wan_status', 'wan_connection_status', 'connection_status']);
+        $wanMode = $parsedWan['wan_mode']
+            ?? $this->pickDetailValue($sources, ['wan_mode', 'wan_type', 'service_mode']);
+        $ipAddress = $parsedWan['ip_address']
+            ?? $this->pickDetailValue($sources, ['ip_address', 'ipv4', 'wan_ip', 'mgmt_ip', 'mgmt_ip_address', 'management_ip']);
+
+        if ($wanStatus === null && $this->isTr069SessionReady($fullStatusBody)) {
+            $wanStatus = 'Conectado';
+        }
+
+        $attachedVlans = $this->pickDetailValue($sources, [
+            'attached_vlans',
+            'service_vlans',
+            'vlans',
+            'vlan',
+            'user_vlan',
+            'service_vlan',
+        ]);
+
+        if ($attachedVlans === null && is_array($detailsRow['service_ports'] ?? null)) {
+            $attachedVlans = $this->extractVlanFromServicePorts($detailsRow);
+        }
+
+        $board = $this->pickDetailValue($sources, ['board', 'slot']);
+        $port = $this->pickDetailValue($sources, ['port', 'pon_port']);
+        $onuIndex = $this->pickDetailValue($sources, ['onu', 'onu_id', 'onu_index', 'pon']);
+        if ($onuIndex === null && $board !== null && $port !== null) {
+            $onuIndex = "{$board}/{$port}";
+        }
+
+        $tr069 = $this->pickDetailValue($sources, ['tr069', 'tr069_status', 'is_tr069_enabled']);
+        if ($tr069 === null && ($tr069Context['tr069_enabled'] ?? false)) {
+            $tr069 = 'Enabled';
+        }
+        $tr069Enabled = $this->isTr069Enabled($tr069, $tr069Context);
+
+        $wifiPortsPayload = null;
+        if ($refresh && $tr069Enabled) {
+            // ZTE/Huawei sometimes need a second TR069 poll before wifi_ports appear.
+            $wifiPortsPayload = $this->getOnuWifiPorts($resolvedId, 2, 2);
+        }
+
+        $ethernetPorts = $this->normalizeEthernetPorts($detailsRow['ethernet_ports'] ?? []);
+        $servicePorts = $this->normalizeServicePorts($detailsRow['service_ports'] ?? []);
+        $wifiPorts = [];
+        $wifiPortsInferred = false;
+        if ($tr069Enabled) {
+            $wifiPorts = $this->normalizeWifiPortsTable(
+                is_array($wifiPortsPayload) && ($wifiPortsPayload['ports'] ?? []) !== []
+                    ? $wifiPortsPayload['ports']
+                    : ($detailsRow['wifi_ports'] ?? []),
+            );
+            // SmartOLT often returns [] for some ZTE models even with TR069 enabled.
+            if ($wifiPorts === []) {
+                $wifiPorts = $this->normalizeWifiPortsTable(
+                    $this->inferTr069WifiPorts((string) ($onuTypeName ?? '')),
+                );
+                $wifiPortsInferred = $wifiPorts !== [];
+            }
+        }
+        $voipPorts = $this->normalizeVoipPorts($detailsRow['voip_ports'] ?? []);
+
+        $speedProfiles = $this->buildSpeedProfilesPayload(
+            $speedProfilesBody,
+            $detailsRow,
+            $servicePorts,
+        );
+        $speedProfileRows = $this->buildSpeedProfileRows($servicePorts, $speedProfiles);
+
+        $onuStatus = $this->pickDetailValue(
+            [is_array($onuStatusBody) ? $onuStatusBody : null, $detailsRow],
+            ['onu_status', 'status'],
+        );
+        $administrativeStatus = $this->pickDetailValue(
+            [is_array($adminStatusBody) ? $adminStatusBody : null, $detailsRow],
+            ['administrative_status'],
+        );
+        $catv = $this->pickDetailValue($sources, ['catv']);
+
+        return [
+            'external_id'       => $resolvedId,
+            'title'             => $this->pickDetailValue($sources, ['customer_name', 'name', 'onu_name']) ?? $resolvedId,
+            'loaded_at'         => now()->toIso8601String(),
+            'live'              => $refresh,
+            'notice'            => $notice,
+            'full_status_info'  => $fullStatusText !== '' ? $fullStatusText : null,
+            'list_item'         => $listItem,
+            'left'              => [
+                'customer_name'      => $this->pickDetailValue($sources, ['customer_name', 'name', 'onu_name']),
+                'document_number'    => $this->pickDetailValue($sources, ['document_number', 'id_number', 'document', 'dni', 'customer_id']),
+                'router'             => $this->pickDetailValue($sources, ['router', 'router_name', 'mikrotik_router']),
+                'olt'                => $this->pickDetailValue($sources, ['olt', 'olt_name']),
+                'board'              => $board,
+                'port'               => $port,
+                'onu'                => $onuIndex,
+                'sn'                 => $this->pickDetailValue($sources, ['sn', 'serial', 'onu_sn', 'mac']),
+                'onu_type'           => $onuTypeName,
+                'onu_type_id'        => $onuTypeId,
+                'zone'               => $this->pickDetailValue($sources, ['zone', 'zone_name']),
+                'odb'                => $this->pickDetailValue($sources, ['odb', 'odb_name', 'splitter']),
+                'name'               => $this->pickDetailValue($sources, ['name', 'onu_name']),
+                'address_or_comment' => $this->pickDetailValue($sources, ['address_or_comment', 'address', 'comment', 'description']),
+                'authorization_date' => $this->pickDetailValue($sources, ['authorization_date', 'authorized_at', 'auth_date']),
+                'onu_external_id'  => $this->pickDetailValue($sources, ['unique_external_id', 'external_id', 'onu_external_id', 'id']) ?? $resolvedId,
+            ],
+            'right'             => [
+                'status'          => $statusLabel,
+                'status_tone'     => $this->resolveDetailStatusTone((string) ($operationalStatus['category'] ?? '')),
+                'rx_signal'       => $this->formatDetailRxDisplay($dualRx)
+                    ?? $this->pickDetailValue($sources, ['rx_signal', 'signal']),
+                'rx_onu_dbm'      => $onuDbm,
+                'rx_olt_dbm'      => $oltDbm,
+                'rx_tone'         => $this->resolveDetailRxTone($onuDbm, $oltDbm),
+                'attached_vlans'  => $attachedVlans,
+                'onu_mode'        => $onuModeDisplay ?? $onuModeBase,
+                'tr069'           => $tr069,
+                'mgmt_ip'         => $this->pickDetailValue($sources, ['mgmt_ip', 'mgmt_ip_address', 'management_ip']),
+                'wan_mode'        => $wanMode,
+                'ip_address'      => $ipAddress,
+                'wan_status'      => $wanStatus,
+                'wan_status_tone' => $this->resolveDetailWanTone($wanStatus),
+            ],
+            'signal'            => $dualRx,
+            'sync'              => $this->extractOnuSyncStatus($fullStatusBody, is_array($listItem) ? $listItem : null),
+            'tr069_context'     => $tr069Context,
+            'onu_status'        => $onuStatus,
+            'administrative_status' => $administrativeStatus,
+            'catv'              => $catv,
+            'speed_profiles'    => $speedProfiles,
+            'speed_profile_rows'=> $speedProfileRows,
+            'ethernet_ports'    => $ethernetPorts,
+            'service_ports'     => $servicePorts,
+            'wifi_ports'        => $wifiPorts,
+            'wifi_ports_inferred' => $wifiPortsInferred,
+            'voip_ports'        => $voipPorts,
+            'tr069_enabled'     => $tr069Enabled,
+            'device'            => [
+                'onu_type_id'   => $onuTypeId,
+                'onu_type_name' => $onuTypeName,
+            ],
+            'tr069_admin'       => $this->buildTr069AdminForm($sources, $detailsRow, is_array($listItem) ? $listItem : null),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function updateConfiguredOnuTr069Admin(string $externalId, array $input): array
+    {
+        $this->assertIntegrationReady();
+
+        $externalId = $this->sanitizeOnuExternalId($externalId);
+        if ($externalId === '') {
+            throw new RuntimeException('Identificador de ONU inválido.');
+        }
+
+        $profile = trim((string) ($input['tr069_profile'] ?? 'SmartOLT'));
+        if ($profile === '') {
+            throw new RuntimeException('Seleccione un perfil TR069.');
+        }
+
+        $mgmtMode = $this->normalizeMgmtIpMode((string) ($input['mgmt_ip_mode'] ?? 'dhcp'));
+        $vlan = trim((string) ($input['mgmt_vlan_id'] ?? ''));
+        $allowRemote = filter_var($input['allow_remote_wan'] ?? false, FILTER_VALIDATE_BOOLEAN);
+        $enableTr069 = filter_var($input['enable_tr069'] ?? true, FILTER_VALIDATE_BOOLEAN);
+
+        if (in_array($mgmtMode, ['dhcp', 'static'], true) && $vlan === '') {
+            throw new RuntimeException('Seleccione una VLAN de gestión.');
+        }
+
+        $steps = [];
+
+        if ($mgmtMode === 'inactive') {
+            $steps[] = $this->setOnuMgmtIpInactive($externalId);
+        } elseif ($mgmtMode === 'static') {
+            $steps[] = $this->setOnuMgmtIpStatic($externalId, array_merge($input, [
+                'mgmt_vlan_id'  => $vlan,
+                'tr069_profile' => $profile,
+                'allow_remote_wan' => $allowRemote,
+            ]));
+        } else {
+            $steps[] = $this->setOnuMgmtIpDhcp($externalId, [
+                'mgmt_vlan_id'     => $vlan,
+                'tr069_profile'    => $profile,
+                'allow_remote_wan' => $allowRemote,
+            ]);
+        }
+
+        if ($enableTr069) {
+            $steps[] = $this->enableOnuTr069($externalId, ['tr069_profile' => $profile]);
+        }
+
+        return [
+            'success' => true,
+            'message' => 'Administración TR069 actualizada en SmartOLT.',
+            'steps'   => $steps,
+        ];
+    }
+
+    /**
+     * Gráfico de tráfico o señal de una ONU (imagen PNG desde SmartOLT).
+     *
+     * @return array<string, mixed>
+     */
+    public function getConfiguredOnuGraph(string $externalId, string $kind, string $period): array
+    {
+        $this->assertIntegrationReady();
+
+        $externalId = $this->sanitizeOnuExternalId($externalId);
+        if ($externalId === '') {
+            throw new RuntimeException('Identificador de ONU inválido.');
+        }
+
+        $kind = in_array($kind, ['traffic', 'signal'], true) ? $kind : 'traffic';
+        $period = in_array($period, ['hourly', 'daily', 'weekly', 'monthly', 'yearly'], true)
+            ? $period
+            : 'hourly';
+
+        $pathTemplate = $kind === 'signal'
+            ? self::GET_ONU_SIGNAL_GRAPH_PATH
+            : self::GET_ONU_TRAFFIC_GRAPH_PATH;
+
+        $image = $this->requestOnuGraphImage($pathTemplate, $externalId, $period);
+        if ($image === null) {
+            throw new RuntimeException('No se pudo obtener el gráfico desde SmartOLT.');
+        }
+
+        return [
+            'external_id'  => $externalId,
+            'kind'         => $kind,
+            'period'       => $period,
+            'content_type' => $image['content_type'],
+            'data_url'     => $image['data_url'],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function rebootConfiguredOnu(string $externalId): array
+    {
+        return $this->rebootOnu($this->sanitizeConfiguredActionId($externalId));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function resyncConfiguredOnu(string $externalId): array
+    {
+        // Panel: one attempt. Retries made the UI hang (2×90s) and the browser timed out.
+        return $this->resyncOnuConfig($this->sanitizeConfiguredActionId($externalId), 1);
+    }
+
+    /**
+     * Live TR069 WiFi + PPPoE values from the ONU (as SmartOLT status UI shows).
+     *
+     * @return array<string, mixed>
+     */
+    public function getConfiguredOnuTr069Config(string $externalId): array
+    {
+        $this->assertIntegrationReady();
+
+        $externalId = $this->sanitizeConfiguredActionId($externalId);
+        $detailsBody = $this->getOnuDetails($externalId);
+        $detailsRow = $this->extractOnuDetailsRow($detailsBody);
+        if ($detailsRow === []) {
+            throw new RuntimeException('No se pudo leer la configuración TR069 de la ONU en SmartOLT.');
+        }
+
+        $tr069Context = $this->extractTr069HealthContext($detailsBody, (string) ($detailsRow['onu_type_name'] ?? ''));
+        $tr069Enabled = $this->isTr069Enabled($detailsRow['tr069'] ?? null, $tr069Context);
+        if (! $tr069Enabled) {
+            throw new RuntimeException('TR069 no está activo en esta ONU.');
+        }
+
+        $wifiLive = $this->getOnuWifiPorts($externalId, 2, 2);
+        $wifiPorts = $wifiLive['ports'] !== []
+            ? $this->normalizeWifiPortsTable($wifiLive['ports'])
+            : $this->normalizeWifiPortsTable($detailsRow['wifi_ports'] ?? []);
+        $wifiPortsInferred = false;
+        if ($wifiPorts === []) {
+            $wifiPorts = $this->normalizeWifiPortsTable(
+                $this->inferTr069WifiPorts((string) ($detailsRow['onu_type_name'] ?? $detailsRow['onu_type'] ?? '')),
+            );
+            $wifiPortsInferred = $wifiPorts !== [];
+        }
+
+        $fullStatusBody = $this->getOnuFullStatusInfo($externalId);
+        $wanInterfaces = $this->extractWanInterfacesFromFullStatus($fullStatusBody);
+        $pppoeWan = $this->pickPppoeWanInterface($wanInterfaces);
+
+        $username = trim((string) ($detailsRow['username'] ?? ''));
+        $password = (string) ($detailsRow['password'] ?? '');
+
+        return [
+            'external_id'   => $externalId,
+            'tr069_enabled' => true,
+            'loaded_at'     => now()->toIso8601String(),
+            'wifi_ports'    => $wifiPorts,
+            'wifi_ports_inferred' => $wifiPortsInferred,
+            'pppoe'         => [
+                'connection_name'     => $pppoeWan['name'] ?? 'Internet_PPPoE',
+                'connection_status'   => $pppoeWan['connection_status'] ?? null,
+                'ip_address'          => $pppoeWan['ip_address']
+                    ?? ($detailsRow['ip_address'] ?? null),
+                'gateway'             => $pppoeWan['gateway']
+                    ?? ($detailsRow['default_gateway'] ?? null),
+                'subnet_mask'         => $pppoeWan['subnet_mask']
+                    ?? ($detailsRow['subnet_mask'] ?? null),
+                'vlan'                => $pppoeWan['vlan']
+                    ?? ($detailsRow['vlan'] ?? null),
+                'mac_address'         => $pppoeWan['mac_address'] ?? null,
+                'wan_mode'            => $detailsRow['wan_mode'] ?? 'PPPoE',
+                'dns_servers'         => $this->formatDnsServers(
+                    $detailsRow['dns1'] ?? null,
+                    $detailsRow['dns2'] ?? null,
+                ),
+                'username'            => $username !== '' ? $username : null,
+                'password'            => $password !== '' ? $password : null,
+            ],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $fullStatusBody
+     * @return array<int, array<string, mixed>>
+     */
+    private function extractWanInterfacesFromFullStatus(?array $fullStatusBody): array
+    {
+        if (! is_array($fullStatusBody)) {
+            return [];
+        }
+
+        $json = $fullStatusBody['full_status_json'] ?? null;
+        if (is_string($json)) {
+            $decoded = json_decode($json, true);
+            $json = is_array($decoded) ? $decoded : null;
+        }
+        if (! is_array($json)) {
+            return [];
+        }
+
+        $raw = $json['ONU WAN Interfaces'] ?? $json['ONU WAN interfaces'] ?? null;
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $interfaces = [];
+        foreach ($raw as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $interfaces[] = [
+                'name'               => $item['Name'] ?? $item['name'] ?? null,
+                'service_type'       => $item['Service type'] ?? $item['service_type'] ?? null,
+                'connection_type'    => $item['Connection type'] ?? null,
+                'connection_status'  => $item['IPv4 Connection status'] ?? $item['connection_status'] ?? null,
+                'access_type'        => $item['IPv4 access type'] ?? $item['access_type'] ?? null,
+                'ip_address'         => $item['IPv4 address'] ?? $item['ip_address'] ?? null,
+                'subnet_mask'        => $item['Subnet mask'] ?? $item['subnet_mask'] ?? null,
+                'gateway'            => $item['Default gateway'] ?? $item['default_gateway'] ?? null,
+                'vlan'               => $item['Manage VLAN'] ?? $item['vlan'] ?? null,
+                'mac_address'        => $item['MAC address'] ?? $item['mac_address'] ?? null,
+            ];
+        }
+
+        return $interfaces;
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $interfaces
+     * @return array<string, mixed>|null
+     */
+    private function pickPppoeWanInterface(array $interfaces): ?array
+    {
+        foreach ($interfaces as $iface) {
+            $access = strtolower((string) ($iface['access_type'] ?? ''));
+            $name = strtolower((string) ($iface['name'] ?? ''));
+            $service = strtolower((string) ($iface['service_type'] ?? ''));
+            if (str_contains($access, 'pppoe')
+                || str_contains($name, 'pppoe')
+                || str_contains($service, 'internet')
+            ) {
+                return $iface;
+            }
+        }
+
+        return $interfaces[0] ?? null;
+    }
+
+    private function formatDnsServers(mixed $dns1, mixed $dns2): ?string
+    {
+        $parts = array_values(array_filter([
+            is_scalar($dns1) ? trim((string) $dns1) : '',
+            is_scalar($dns2) ? trim((string) $dns2) : '',
+        ], fn (string $value) => $value !== ''));
+
+        return $parts === [] ? null : implode(', ', $parts);
+    }
+
+    /**
+     * Change WiFi SSID/password via SmartOLT TR069 (set_wifi_port_access).
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function updateConfiguredOnuWifi(string $externalId, array $input): array
+    {
+        $externalId = $this->sanitizeConfiguredActionId($externalId);
+        $this->assertConfiguredOnuTr069Enabled($externalId);
+
+        $result = $this->setOnuWifiPortAccess(
+            $externalId,
+            (string) ($input['ssid'] ?? ''),
+            (string) ($input['password'] ?? ''),
+            [
+                'wifi_port'                  => (string) ($input['wifi_port'] ?? $input['port'] ?? ''),
+                'wifi_vlan'                  => (string) ($input['vlan'] ?? '1'),
+                'wifi_dhcp'                  => (string) ($input['dhcp'] ?? 'From ONU'),
+                'wifi_authentication_mode'   => (string) ($input['authentication_mode'] ?? 'WPA2'),
+            ],
+        );
+
+        $result['message'] = $result['message'] ?? 'WiFi actualizado vía TR069 en SmartOLT.';
+
+        return $result;
+    }
+
+    /**
+     * Change WAN PPPoE credentials via SmartOLT TR069 (set_onu_wan_mode_pppoe).
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function updateConfiguredOnuPppoe(string $externalId, array $input): array
+    {
+        $externalId = $this->sanitizeConfiguredActionId($externalId);
+        $this->assertConfiguredOnuTr069Enabled($externalId);
+
+        $username = trim((string) ($input['username'] ?? ''));
+        $password = (string) ($input['password'] ?? '');
+
+        if ($username === '') {
+            throw new RuntimeException('El usuario PPPoE es obligatorio.');
+        }
+        if ($password === '') {
+            throw new RuntimeException('La contraseña PPPoE es obligatoria.');
+        }
+
+        $result = $this->setOnuWanModePppoe($externalId, $username, $password);
+        $result['message'] = $result['message'] ?? 'PPPoE actualizado vía TR069 en SmartOLT.';
+
+        return $result;
+    }
+
+    private function assertConfiguredOnuTr069Enabled(string $externalId): void
+    {
+        $detail = $this->getConfiguredOnuDetail($externalId, false);
+        if (! ($detail['tr069_enabled'] ?? false)) {
+            throw new RuntimeException('TR069 debe estar activo en la ONU para cambiar WiFi o PPPoE desde GO Systems.');
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function disableConfiguredOnu(string $externalId): array
+    {
+        return $this->callOnuAction(self::DISABLE_ONU_PATH, $this->sanitizeConfiguredActionId($externalId), []);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function enableConfiguredOnu(string $externalId): array
+    {
+        return $this->callOnuAction(self::ENABLE_ONU_PATH, $this->sanitizeConfiguredActionId($externalId), []);
+    }
+
+    /**
+     * @return array{success: bool, message: string, external_id?: string|null}
+     */
+    public function deleteConfiguredOnu(string $externalId): array
+    {
+        $externalId = $this->sanitizeConfiguredActionId($externalId);
+        $listItem = $this->searchConfiguredItemInPayload(Cache::get(self::CACHE_CONFIGURED), $externalId)
+            ?? $this->searchConfiguredItemInPayload(Cache::get(self::CACHE_STALE), $externalId);
+
+        return $this->deleteAuthorizedOnu(
+            (string) ($listItem['sn'] ?? $externalId),
+            $externalId,
+            (string) ($listItem['olt_id'] ?? ''),
+            (string) ($listItem['board'] ?? ''),
+            (string) ($listItem['port'] ?? ''),
+        );
+    }
+
+    private function sanitizeConfiguredActionId(string $externalId): string
+    {
+        $externalId = $this->sanitizeOnuExternalId($externalId);
+        if ($externalId === '') {
+            throw new RuntimeException('Identificador de ONU inválido.');
+        }
+
+        return $externalId;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function getOnuStatus(string $externalId): ?array
+    {
+        return $this->requestOnuJsonGet(self::GET_ONU_STATUS_PATH, $externalId);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function getOnuSpeedProfiles(string $externalId): ?array
+    {
+        return $this->requestOnuJsonGet(self::GET_ONU_SPEED_PROFILES_PATH, $externalId);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function getOnuAdministrativeStatus(string $externalId): ?array
+    {
+        return $this->requestOnuJsonGet(self::GET_ONU_ADMIN_STATUS_PATH, $externalId);
+    }
+
+    /**
+     * @param  array<int, mixed>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeEthernetPorts(array $rows): array
+    {
+        return array_values(array_map(
+            fn (array $row) => [
+                'port'           => $row['port'] ?? null,
+                'admin_state'    => $row['admin_state'] ?? null,
+                'oper_state'     => $row['oper_state'] ?? $row['operational_state'] ?? null,
+                'mode'           => $row['mode'] ?? null,
+                'dhcp'           => $row['dhcp'] ?? null,
+                'vlan'           => $row['vlan'] ?? null,
+                'allowed_vlans'  => $row['allowed_vlans'] ?? null,
+                'status'         => $row['admin_state'] ?? $row['oper_state'] ?? $row['operational_state'] ?? null,
+            ],
+            array_values(array_filter($rows, 'is_array')),
+        ));
+    }
+
+    /**
+     * @param  array<int, mixed>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeServicePorts(array $rows): array
+    {
+        return array_values(array_map(
+            fn (array $row) => [
+                'service_port'        => $row['service_port'] ?? null,
+                'vlan'                => $row['vlan'] ?? null,
+                'cvlan'               => $row['cvlan'] ?? null,
+                'svlan'               => $row['svlan'] ?? null,
+                'tag_transform_mode'  => $row['tag_transform_mode'] ?? null,
+                'upload_speed'        => $row['upload_speed'] ?? null,
+                'download_speed'      => $row['download_speed'] ?? null,
+            ],
+            array_values(array_filter($rows, 'is_array')),
+        ));
+    }
+
+    /**
+     * @param  array<int, mixed>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeWifiPortsTable(array $rows): array
+    {
+        $normalized = array_values(array_map(function (array $row) {
+            $status = $row['status'] ?? $row['admin_state'] ?? $row['state'] ?? null;
+            $inferred = (bool) ($row['tr069_inferred'] ?? false);
+            if ($inferred && ($status === null || $status === '')) {
+                $status = 'enabled';
+            }
+
+            return [
+                'port'       => $row['port'] ?? $row['wifi_port'] ?? null,
+                'ssid'       => $row['ssid'] ?? $row['wlan_ssid'] ?? null,
+                'admin_state'=> $row['admin_state'] ?? $row['status'] ?? $row['state'] ?? ($inferred ? 'enabled' : null),
+                'status'     => $status,
+                'mode'       => $row['mode'] ?? ($inferred ? 'LAN' : null),
+                'dhcp'       => $row['dhcp'] ?? null,
+                'vlan'       => $row['vlan'] ?? null,
+                'authentication' => $row['authentication_mode'] ?? $row['authentication'] ?? $row['auth_mode'] ?? ($inferred ? 'WPA2' : null),
+                'password'   => $row['password'] ?? null,
+                'label'      => $row['label'] ?? null,
+                'band'       => $row['band'] ?? null,
+                'tr069_inferred' => $inferred,
+            ];
+        }, array_values(array_filter($rows, 'is_array'))));
+
+        // SmartOLT returns all WLAN slots (often 8). Only show active radios/SSIDs.
+        return array_values(array_filter(
+            $normalized,
+            fn (array $row) => $this->isActiveWifiPort($row),
+        ));
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function isActiveWifiPort(array $row): bool
+    {
+        if (! empty($row['tr069_inferred'])) {
+            return true;
+        }
+
+        $ssid = trim((string) ($row['ssid'] ?? ''));
+        if ($ssid !== '') {
+            return true;
+        }
+
+        $status = strtolower(trim((string) ($row['status'] ?? $row['admin_state'] ?? '')));
+        if ($status === '' || $status === '-' || $status === '—') {
+            return false;
+        }
+
+        if (
+            str_contains($status, 'disable')
+            || str_contains($status, 'down')
+            || str_contains($status, 'off')
+            || str_contains($status, 'inactiv')
+            || $status === '0'
+            || $status === 'no'
+        ) {
+            return false;
+        }
+
+        return str_contains($status, 'enable')
+            || str_contains($status, 'up')
+            || str_contains($status, 'activ')
+            || str_contains($status, 'on')
+            || $status === '1'
+            || $status === 'yes';
+    }
+
+    /**
+     * @param  array<int, mixed>  $rows
+     * @return array<int, array<string, mixed>>
+     */
+    private function normalizeVoipPorts(array $rows): array
+    {
+        return array_values(array_map(
+            fn (array $row) => [
+                'port'        => $row['port'] ?? null,
+                'admin_state' => $row['admin_state'] ?? null,
+                'status'      => $row['admin_state'] ?? null,
+                'mode'        => $row['mode'] ?? null,
+            ],
+            array_values(array_filter($rows, 'is_array')),
+        ));
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $speedProfilesBody
+     * @param  array<string, mixed>  $detailsRow
+     * @param  array<int, array<string, mixed>>  $servicePorts
+     * @return array<string, mixed>
+     */
+    private function buildSpeedProfilesPayload(?array $speedProfilesBody, array $detailsRow, array $servicePorts): array
+    {
+        $upload = $this->pickDetailValue(
+            [is_array($speedProfilesBody) ? $speedProfilesBody : null, $detailsRow],
+            ['upload_speed_profile_name', 'upload_speed'],
+        );
+        $download = $this->pickDetailValue(
+            [is_array($speedProfilesBody) ? $speedProfilesBody : null, $detailsRow],
+            ['download_speed_profile_name', 'download_speed'],
+        );
+
+        if (($upload === null || $download === null) && $servicePorts !== []) {
+            $first = $servicePorts[0];
+            $upload = $upload ?? ($first['upload_speed'] ?? null);
+            $download = $download ?? ($first['download_speed'] ?? null);
+        }
+
+        return [
+            'upload'   => $upload,
+            'download' => $download,
+        ];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $servicePorts
+     * @param  array<string, mixed>  $speedProfiles
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildSpeedProfileRows(array $servicePorts, array $speedProfiles): array
+    {
+        $defaultUpload = $speedProfiles['upload'] ?? null;
+        $defaultDownload = $speedProfiles['download'] ?? null;
+
+        if ($servicePorts === []) {
+            if ($defaultUpload === null && $defaultDownload === null) {
+                return [];
+            }
+
+            return [[
+                'service_port' => null,
+                'vlan'         => null,
+                'vlan_mode'    => null,
+                'upload'       => $defaultUpload,
+                'download'     => $defaultDownload,
+            ]];
+        }
+
+        return array_values(array_map(
+            fn (array $row) => [
+                'service_port' => $row['service_port'] ?? null,
+                'vlan'         => $row['vlan'] ?? null,
+                'vlan_mode'    => $this->formatServicePortVlanMode($row['tag_transform_mode'] ?? null),
+                'upload'       => $row['upload_speed'] ?? $defaultUpload,
+                'download'     => $row['download_speed'] ?? $defaultDownload,
+            ],
+            $servicePorts,
+        ));
+    }
+
+    private function formatServicePortVlanMode(?string $mode): ?string
+    {
+        $token = strtolower(trim((string) $mode));
+        if ($token === '') {
+            return null;
+        }
+
+        return match ($token) {
+            'translate', 'user-vlan', 'user_vlan' => 'User-VLAN',
+            'transparent' => 'Transparent',
+            default => ucfirst($token),
+        };
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function requestOnuJsonGet(string $pathTemplate, string $externalId): ?array
+    {
+        $this->assertIntegrationReady();
+
+        $externalId = $this->sanitizeOnuExternalId($externalId);
+        if ($externalId === '') {
+            return null;
+        }
+
+        try {
+            $response = $this->requestOnuGet(rtrim($pathTemplate, '/') . '/' . $externalId);
+            $body = $response['body'];
+
+            if (($response['ok'] ?? false)
+                && is_array($body)
+                && ! $this->responseIndicatesSmartoltFailure($body)
+            ) {
+                return $body;
+            }
+        } catch (\Throwable $e) {
+            Log::debug('SmartOLT ONU JSON fetch failed', [
+                'path'  => $pathTemplate,
+                'error' => $e->getMessage(),
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{content_type: string, data_url: string}|null
+     */
+    private function requestOnuGraphImage(string $pathTemplate, string $externalId, string $period): ?array
+    {
+        $setting = $this->settingsService->get();
+        $apiKey = $setting->decrypted_api_key;
+        $baseUrl = $this->smartoltService->resolveBaseUrl($setting->base_url);
+
+        if (empty($apiKey) || $baseUrl === null) {
+            throw new RuntimeException('SmartOLT no está configurado correctamente.');
+        }
+
+        $path = rtrim($pathTemplate, '/') . '/' . $externalId;
+        $url = $this->smartoltService->buildApiUrl($baseUrl, $path);
+
+        $http = Http::withHeaders($this->smartoltService->buildHeaders($apiKey))
+            ->timeout(45);
+
+        if (app()->environment('local')) {
+            $http = $http->withoutVerifying();
+        }
+
+        try {
+            $response = $http->get($url, ['graph_type' => $period]);
+            if (! $response->successful()) {
+                return null;
+            }
+
+            $binary = $response->body();
+            if (! is_string($binary) || $binary === '') {
+                return null;
+            }
+
+            $contentType = $response->header('Content-Type') ?: 'image/png';
+            $contentType = trim(explode(';', $contentType)[0]);
+
+            return [
+                'content_type' => $contentType,
+                'data_url'     => 'data:' . $contentType . ';base64,' . base64_encode($binary),
+            ];
+        } catch (\Throwable $e) {
+            Log::debug('SmartOLT ONU graph fetch failed', [
+                'path'  => $path,
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
     }
 
     /**
@@ -232,13 +1169,60 @@ class SmartoltPortalService
             throw new RuntimeException('El preajuste seleccionado no existe o no está configurado.');
         }
 
-        $pending = $this->findPendingOnuBySn($sn, true);
+        $knownPending = is_array($input['known_pending'] ?? null) ? $input['known_pending'] : null;
+        $pending = $knownPending ?? $this->findPendingOnuBySn($sn, false);
+        if ($pending === null) {
+            $pending = $this->findPendingOnuBySn($sn, true);
+        }
         if ($pending === null) {
             throw new RuntimeException("La ONU {$sn} no está pendiente de autorización en SmartOLT.");
         }
 
         $this->validatePendingMatchesPreset($pending, $preset);
 
+        $onuTypeCandidates = $this->compatibleOnuTypeCandidates(
+            trim((string) ($pending['onu_type'] ?? $preset['onu_type'] ?? '')),
+            $this->settingsService->defaultAuthorizationFallbackOnuType(
+                (string) ($pending['olt_id'] ?? $preset['olt_id'] ?? ''),
+                (string) ($pending['onu_type'] ?? ''),
+            ),
+        );
+
+        $lastFailure = null;
+        foreach ($onuTypeCandidates as $onuTypeCandidate) {
+            $attemptPending = array_merge($pending, ['onu_type' => $onuTypeCandidate]);
+            $result = $this->attemptAuthorizePendingOnu($sn, $presetId, $preset, $attemptPending, $input);
+            if ($result['success'] ?? false) {
+                return $result;
+            }
+
+            $lastFailure = $result;
+            $message = strtolower((string) ($result['message'] ?? ''));
+            if (! str_contains($message, 'onu type') && ! str_contains($message, 'onu_type')) {
+                break;
+            }
+        }
+
+        return $lastFailure ?? [
+            'success' => false,
+            'message' => 'SmartOLT rechazó la autorización de la ONU.',
+            'data'    => ['sn' => $sn, 'preset_id' => $presetId],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $pending
+     * @param  array<string, mixed>  $preset
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function attemptAuthorizePendingOnu(
+        string $sn,
+        string $presetId,
+        array $preset,
+        array $pending,
+        array $input,
+    ): array {
         $body = $this->buildAuthorizeOnuPayload($pending, $preset, $input);
         $setting = $this->settingsService->get();
         $baseUrl = $this->smartoltService->resolveBaseUrl($setting->base_url);
@@ -284,9 +1268,10 @@ class SmartoltPortalService
                     ?? "SmartOLT rechazó la autorización (HTTP {$response['status']}).";
 
                 Log::warning('SmartOLT authorize ONU failed', [
-                    'sn'      => $sn,
-                    'preset'  => $presetId,
-                    'message' => $message,
+                    'sn'       => $sn,
+                    'preset'   => $presetId,
+                    'onu_type' => $body['onu_type'] ?? null,
+                    'message'  => $message,
                 ]);
 
                 return [
@@ -300,7 +1285,7 @@ class SmartoltPortalService
                 ];
             }
 
-            Cache::forget(self::CACHE_PENDING);
+            $this->invalidateListCaches();
 
             Log::info('SmartOLT ONU authorized', [
                 'sn'     => $sn,
@@ -358,7 +1343,7 @@ class SmartoltPortalService
                 sleep($delay);
             }
 
-            Cache::forget(self::CACHE_PENDING);
+            $this->invalidateListCaches();
 
             $stillPending = $this->findPendingOnuBySn($sn, true) !== null;
             if ($stillPending) {
@@ -423,6 +1408,19 @@ class SmartoltPortalService
         Cache::forget(self::CACHE_CONFIGURED);
         Cache::forget(self::CACHE_STALE);
         Cache::forget(self::CACHE_META);
+        Cache::forget(self::CACHE_PENDING);
+        Cache::forget(self::CACHE_PENDING_STALE);
+        Cache::forget(self::CACHE_PRESETS);
+    }
+
+    /**
+     * Drop list snapshots after mutations (authorize/delete/etc).
+     * Keeps CACHE_META so the SmartOLT hourly rate limit is preserved.
+     */
+    public function invalidateListCaches(): void
+    {
+        Cache::forget(self::CACHE_CONFIGURED);
+        Cache::forget(self::CACHE_STALE);
         Cache::forget(self::CACHE_PENDING);
         Cache::forget(self::CACHE_PENDING_STALE);
     }
@@ -602,8 +1600,11 @@ class SmartoltPortalService
                 );
             }
 
-            $lock->block(90);
-            $acquired = true;
+            return $this->enrichConfiguredPayload(
+                $this->emptyConfiguredPayload(),
+                'cache',
+                notice: 'SmartOLT está cargando ONUs en segundo plano. Actualice en unos segundos.',
+            );
         }
 
         try {
@@ -636,7 +1637,13 @@ class SmartoltPortalService
                     );
                 }
 
-                throw new RuntimeException($e->getMessage());
+                $this->touchCacheMetaError($e->getMessage());
+
+                return $this->enrichConfiguredPayload(
+                    $this->emptyConfiguredPayload(),
+                    'cache',
+                    notice: $this->resolveFailureNotice($e),
+                );
             }
         } finally {
             if ($acquired) {
@@ -653,6 +1660,7 @@ class SmartoltPortalService
         $body = $this->fetchApiResponse(self::CONFIGURED_PATH);
         $rawItems = $this->extractResponseList($body);
         $items = array_values(array_map(fn (array $row) => $this->normalizeConfiguredOnu($row), $rawItems));
+        $items = $this->sortConfiguredOnusNewestFirst($items);
         $fetchedAt = now()->toIso8601String();
 
         $summary = $this->buildSummaryFromRawOnus($rawItems);
@@ -668,6 +1676,57 @@ class SmartoltPortalService
             'endpoint'       => self::CONFIGURED_PATH,
             'filter_options' => $this->buildFilterOptions($items),
         ];
+    }
+
+    /**
+     * Newest authorized ONUs first (matches SmartOLT authorized list order).
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function sortConfiguredOnusNewestFirst(array $items): array
+    {
+        $indexed = [];
+        foreach ($items as $index => $item) {
+            $indexed[] = ['index' => $index, 'item' => $item];
+        }
+
+        usort($indexed, function (array $a, array $b): int {
+            $aTs = $this->authorizationTimestamp($a['item']['authorization_date'] ?? null);
+            $bTs = $this->authorizationTimestamp($b['item']['authorization_date'] ?? null);
+
+            if ($aTs !== null && $bTs !== null && $aTs !== $bTs) {
+                return $bTs <=> $aTs;
+            }
+            if ($aTs !== null && $bTs === null) {
+                return -1;
+            }
+            if ($aTs === null && $bTs !== null) {
+                return 1;
+            }
+
+            // API usually returns oldest-first; reverse that so last authorized is first.
+            return $b['index'] <=> $a['index'];
+        });
+
+        return array_values(array_map(static fn (array $row) => $row['item'], $indexed));
+    }
+
+    private function authorizationTimestamp(mixed $value): ?int
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        if (is_numeric($value)) {
+            $numeric = (int) $value;
+
+            return $numeric > 0 ? $numeric : null;
+        }
+
+        $ts = strtotime((string) $value);
+
+        return $ts === false ? null : $ts;
     }
 
     /**
@@ -729,7 +1788,63 @@ class SmartoltPortalService
             return 'SmartOLT limitó temporalmente esta consulta. Espere antes de actualizar nuevamente.';
         }
 
+        // Match real transport timeouts only (not class constant names like *_TIMEOUT_*).
+        if (str_contains($message, 'timed out')
+            || str_contains($message, 'curl error 28')
+            || str_contains($message, 'operation timed out')
+            || preg_match('/\bconnection timed out\b/', $message) === 1) {
+            return 'SmartOLT tardó demasiado en responder. Mostrando últimos datos guardados o espere y actualice.';
+        }
+
         return 'No se pudo actualizar desde SmartOLT. Mostrando últimos datos guardados.';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emptyConfiguredPayload(): array
+    {
+        $fetchedAt = now()->toIso8601String();
+
+        return [
+            'items'          => [],
+            'raw_items'      => [],
+            'summary'        => [
+                'total_configured'      => 0,
+                'online'                => 0,
+                'offline'               => 0,
+                'waiting_authorization'   => 0,
+                'low_signal'            => 0,
+                'integration_enabled'   => true,
+            ],
+            'total'          => 0,
+            'cached'         => true,
+            'cached_at'      => $fetchedAt,
+            'fetched_at'     => $fetchedAt,
+            'endpoint'       => self::CONFIGURED_PATH,
+            'filter_options' => [
+                'olt'      => [],
+                'board'    => [],
+                'port'     => [],
+                'zone'     => [],
+                'onu_type' => [],
+                'status'   => [],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emptyPendingPayload(): array
+    {
+        return [
+            'items'      => [],
+            'total'      => 0,
+            'message'    => 'Abra la pestaña ONUs no configuradas o pulse actualizar para consultar SmartOLT.',
+            'cached'     => true,
+            'cached_at'  => now()->toIso8601String(),
+        ];
     }
 
     /**
@@ -990,6 +2105,10 @@ class SmartoltPortalService
             return $this->enrichPendingPayload($stale, 'stale');
         }
 
+        if (! $force) {
+            return $this->enrichPendingPayload($this->emptyPendingPayload(), 'cache');
+        }
+
         return $this->fetchAndCachePendingOnus(null, null, force: false);
     }
 
@@ -1122,7 +2241,11 @@ class SmartoltPortalService
         $urlCalled = $this->smartoltService->buildApiUrl((string) $baseUrl, $path);
 
         try {
-            $response = $this->smartoltService->request('GET', $path);
+            $response = $this->smartoltService->request(
+                'GET',
+                $path,
+                timeoutSeconds: SmartoltService::PENDING_ONUS_TIMEOUT_SECONDS,
+            );
             $body = $response['body'];
             $items = $this->extractPendingResponseList($body);
             $errorMessage = null;
@@ -1539,7 +2662,7 @@ class SmartoltPortalService
 
         $http = Http::acceptJson()
             ->withHeaders($this->smartoltService->buildHeaders($apiKey))
-            ->timeout(90);
+            ->timeout(SmartoltService::CONFIGURED_ONUS_TIMEOUT_SECONDS);
 
         if (app()->environment('local')) {
             $http = $http->withoutVerifying();
@@ -1907,7 +3030,16 @@ class SmartoltPortalService
         };
 
         if ($preferPending) {
-            return $resolvePending() ?? $this->resolveConfiguredOnuForInstall($scanned);
+            $pending = $resolvePending();
+            if ($pending !== null) {
+                return $pending;
+            }
+
+            if (! $refreshIfMissing) {
+                return null;
+            }
+
+            return $this->resolveConfiguredOnuFromCacheOnly($scanned);
         }
 
         // Lectura de potencia: priorizar configuradas (evita API de pendientes).
@@ -1925,10 +3057,64 @@ class SmartoltPortalService
     }
 
     /**
+     * ONU autorizada: solo caché/stale local (sin disparar get_all_onus_details).
+     *
      * @return array<string, mixed>|null
      */
-    private function resolveConfiguredOnuForInstall(string $scanned): ?array
+    private function resolveConfiguredOnuFromCacheOnly(string $scanned): ?array
     {
+        foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
+            $cached = Cache::get(self::CACHE_CONFIGURED);
+            if (is_array($cached)) {
+                $configured = $this->searchConfiguredOnuInPayload($cached, $candidate);
+                if ($configured !== null) {
+                    $configured['matched_sn'] = $candidate;
+                    $configured['scanned_sn'] = $scanned;
+                    $configured['lookup_source'] = $configured['lookup_source'] ?? 'configured';
+                    $configured['already_authorized'] = true;
+
+                    return $configured;
+                }
+            }
+
+            $stale = $this->getStalePayload();
+            if (is_array($stale)) {
+                $configured = $this->searchConfiguredOnuInPayload($stale, $candidate);
+                if ($configured !== null) {
+                    $configured['matched_sn'] = $candidate;
+                    $configured['scanned_sn'] = $scanned;
+                    $configured['lookup_source'] = 'configured_stale';
+                    $configured['already_authorized'] = true;
+
+                    return $configured;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveConfiguredOnuForInstall(string $scanned, bool $allowFullListPull = true): ?array
+    {
+        if (! $allowFullListPull) {
+            return $this->resolveConfiguredOnuFromCacheOnly($scanned);
+        }
+
+        foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
+            $configured = $this->findConfiguredOnuBySn($candidate, false);
+            if ($configured !== null) {
+                $configured['matched_sn'] = $candidate;
+                $configured['scanned_sn'] = $scanned;
+                $configured['lookup_source'] = $configured['lookup_source'] ?? 'configured';
+                $configured['already_authorized'] = true;
+
+                return $configured;
+            }
+        }
+
         foreach (OnuSerialNormalizer::candidates($scanned) as $candidate) {
             $configured = $this->findConfiguredOnuBySnLive($candidate);
             if ($configured !== null) {
@@ -2286,6 +3472,212 @@ class SmartoltPortalService
     }
 
     /**
+     * @return array<string, mixed>|null
+     */
+    private function searchConfiguredItemInPayload(?array $payload, string $needle): ?array
+    {
+        if ($payload === null) {
+            return null;
+        }
+
+        $needle = $this->sanitizeOnuExternalId($needle);
+        if ($needle === '') {
+            return null;
+        }
+
+        foreach ($payload['items'] ?? [] as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+
+            if ($this->configuredItemMatchesNeedle($item, $needle)) {
+                return $item;
+            }
+        }
+
+        foreach ($payload['raw_items'] ?? [] as $raw) {
+            if (! is_array($raw)) {
+                continue;
+            }
+
+            $normalized = $this->normalizeConfiguredOnu($raw);
+            if ($this->configuredItemMatchesNeedle($normalized, $needle)) {
+                return $normalized;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $item
+     */
+    private function configuredItemMatchesNeedle(array $item, string $needle): bool
+    {
+        $id = $this->sanitizeOnuExternalId((string) ($item['id'] ?? ''));
+        if ($id !== '' && $id === $needle) {
+            return true;
+        }
+
+        $sn = strtoupper(trim((string) ($item['sn'] ?? '')));
+
+        return $sn !== '' && ($sn === strtoupper($needle) || OnuSerialNormalizer::matches($sn, $needle));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function extractOnuDetailsRow(?array $detailsBody): array
+    {
+        if (! is_array($detailsBody)) {
+            return [];
+        }
+
+        if (is_array($detailsBody['onu_details'] ?? null)) {
+            return $detailsBody['onu_details'];
+        }
+
+        $object = $this->extractResponseObject($detailsBody);
+
+        return is_array($object) ? $object : [];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>|null>  $sources
+     * @param  array<int, string>  $keys
+     */
+    private function pickDetailValue(array $sources, array $keys): ?string
+    {
+        foreach ($sources as $source) {
+            if (! is_array($source)) {
+                continue;
+            }
+
+            foreach ($keys as $key) {
+                if (! array_key_exists($key, $source)) {
+                    continue;
+                }
+
+                $value = $source[$key];
+                if ($value === null || $value === '') {
+                    continue;
+                }
+
+                if (is_array($value)) {
+                    $flat = array_values(array_filter(array_map(
+                        fn ($item) => is_scalar($item) ? trim((string) $item) : null,
+                        $value,
+                    )));
+
+                    if ($flat !== []) {
+                        return implode(', ', $flat);
+                    }
+
+                    continue;
+                }
+
+                $string = trim((string) $value);
+
+                return $string !== '' ? $string : null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array{wan_status: ?string, wan_mode: ?string, ip_address: ?string}
+     */
+    private function parseDetailFieldsFromFullStatus(string $text): array
+    {
+        $result = [
+            'wan_status' => null,
+            'wan_mode'   => null,
+            'ip_address' => null,
+        ];
+
+        if ($text === '') {
+            return $result;
+        }
+
+        $patterns = [
+            'wan_status' => [
+                '/WAN (?:connection )?status\s*:\s*([^\r\n]+)/i',
+                '/Connection status\s*:\s*([^\r\n]+)/i',
+                '/Internet status\s*:\s*([^\r\n]+)/i',
+            ],
+            'wan_mode' => [
+                '/WAN mode\s*:\s*([^\r\n]+)/i',
+                '/Service mode\s*:\s*([^\r\n]+)/i',
+            ],
+            'ip_address' => [
+                '/IP address\s*:\s*([0-9.]+)/i',
+                '/IPv4 address\s*:\s*([0-9.]+)/i',
+                '/WAN IP\s*:\s*([0-9.]+)/i',
+            ],
+        ];
+
+        foreach ($patterns as $field => $fieldPatterns) {
+            foreach ($fieldPatterns as $pattern) {
+                if (preg_match($pattern, $text, $matches)) {
+                    $value = trim($matches[1]);
+                    if ($value !== '') {
+                        $result[$field] = $value;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $result;
+    }
+
+    private function resolveDetailStatusTone(string $category): string
+    {
+        return match ($category) {
+            'online'   => 'online',
+            'pwr_fail', 'los' => 'offline',
+            default    => 'neutral',
+        };
+    }
+
+    private function resolveDetailRxTone(?float $onuDbm, ?float $oltDbm): string
+    {
+        $values = array_values(array_filter([$onuDbm, $oltDbm], fn ($value) => $value !== null));
+        if ($values === []) {
+            return 'neutral';
+        }
+
+        $worst = min($values);
+        if ($worst <= -27) {
+            return 'critical';
+        }
+        if ($worst <= -25) {
+            return 'warning';
+        }
+
+        return 'good';
+    }
+
+    private function resolveDetailWanTone(?string $wanStatus): string
+    {
+        $token = strtolower(trim((string) $wanStatus));
+        if ($token === '') {
+            return 'neutral';
+        }
+
+        if (str_contains($token, 'connect') || str_contains($token, 'conect')) {
+            return 'success';
+        }
+
+        if (str_contains($token, 'fail') || str_contains($token, 'error') || str_contains($token, 'down')) {
+            return 'danger';
+        }
+
+        return 'neutral';
+    }
+
+    /**
      * @param  array<string, mixed>  $pending
      * @param  array<string, mixed>  $preset
      */
@@ -2323,7 +3715,10 @@ class SmartoltPortalService
             'onu_mode' => (string) ($preset['mode'] ?? $preset['onu_mode'] ?? 'Routing'),
             'vlan'     => (string) ($preset['vlan'] ?? ''),
             'zone'     => (string) ($preset['zone'] ?? ''),
-            'name'     => trim((string) ($input['name'] ?? '')),
+            'name'     => SmartoltSettingsService::sanitizeAuthorizeField(
+                trim((string) ($input['name'] ?? '')),
+                120,
+            ) ?? trim((string) ($input['name'] ?? '')),
         ];
 
         if ($body['olt_id'] === '' || $body['vlan'] === '' || $body['zone'] === '' || $body['sn'] === '') {
@@ -2350,8 +3745,11 @@ class SmartoltPortalService
             $body['download_speed_profile_name'] = (string) $preset['download_speed_profile_name'];
         }
 
-        $address = trim((string) ($input['address_or_comment'] ?? ''));
-        if ($address !== '') {
+        $address = SmartoltSettingsService::sanitizeAuthorizeField(
+            trim((string) ($input['address_or_comment'] ?? '')),
+            500,
+        );
+        if ($address !== null && $address !== '') {
             $body['address_or_comment'] = $address;
         }
 
@@ -2361,6 +3759,47 @@ class SmartoltPortalService
         }
 
         return $body;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function compatibleOnuTypeCandidates(string $primary, ?string $fallback = null): array
+    {
+        $candidates = [];
+        $push = static function (string $value) use (&$candidates): void {
+            $value = trim($value);
+            if ($value === '') {
+                return;
+            }
+
+            foreach ($candidates as $existing) {
+                if (strcasecmp($existing, $value) === 0) {
+                    return;
+                }
+            }
+
+            $candidates[] = $value;
+        };
+
+        $push($primary);
+        if ($fallback !== null) {
+            $push($fallback);
+        }
+
+        $upper = strtoupper($primary);
+        if (str_starts_with($upper, 'HG8145')) {
+            $push((string) preg_replace('/^HG/', 'EG', $upper));
+        }
+        if (str_starts_with($upper, 'HS8145')) {
+            $push((string) preg_replace('/^HS/', 'EG', $upper));
+        }
+        if (str_starts_with($upper, 'ZTEG')) {
+            $push('F660');
+            $push('F670L');
+        }
+
+        return $candidates;
     }
 
     /**
@@ -2839,6 +4278,187 @@ class SmartoltPortalService
         return trim((string) $value);
     }
 
+  /**
+     * @param  array<string, mixed>  $tr069Context
+     */
+    private function isTr069Enabled(mixed $tr069Value, array $tr069Context): bool
+    {
+        $token = strtolower(trim((string) $tr069Value));
+        if (in_array($token, ['enabled', 'activado', '1', 'yes'], true)) {
+            return true;
+        }
+
+        return (bool) ($tr069Context['tr069_enabled'] ?? false);
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>|null>  $sources
+     * @param  array<string, mixed>  $detailsRow
+     * @param  array<string, mixed>|null  $listItem
+     * @return array<string, mixed>
+     */
+    private function buildTr069AdminForm(array $sources, array $detailsRow, ?array $listItem): array
+    {
+        $oltId = $this->pickDetailValue($sources, ['olt_id']);
+        $config = $this->settingsService->resolveProvisioningConfigForOlt($oltId);
+        $mgmtMode = $this->normalizeMgmtIpMode(
+            (string) ($this->pickDetailValue($sources, ['mgmt_ip_mode']) ?? 'inactive'),
+        );
+        $currentVlan = $this->pickDetailValue($sources, ['mgmt_ip_vlan', 'mgmt_vlan'])
+            ?? (string) ($config['mgmt_vlan_id'] ?? '999');
+        $currentProfile = $this->pickDetailValue($sources, ['tr069_profile'])
+            ?? (string) ($config['tr069_profile'] ?? 'SmartOLT');
+        $tr069Raw = strtolower((string) ($this->pickDetailValue($sources, ['tr069', 'tr069_status']) ?? ''));
+        $tr069Enabled = in_array($tr069Raw, ['enabled', 'activado', '1', 'yes'], true);
+
+        return [
+            'tr069_profile'           => $currentProfile,
+            'tr069_enabled'           => $tr069Enabled,
+            'enable_tr069'            => ! $tr069Enabled,
+            'mgmt_ip_mode'            => $mgmtMode,
+            'mgmt_vlan_id'            => $currentVlan,
+            'allow_remote_wan'        => $this->parseBoolDetailValue($sources, [
+                'allow_remote_access_from_wan',
+                'mgmt_allow_remote_wan',
+                'remote_access_from_wan',
+            ]),
+            'mgmt_ip_address'         => $this->pickDetailValue($sources, ['mgmt_ip_address', 'mgmt_ip']),
+            'mgmt_ip_subnet_mask'     => $this->pickDetailValue($sources, ['mgmt_ip_subnet_mask']),
+            'mgmt_ip_default_gateway' => $this->pickDetailValue($sources, ['mgmt_ip_default_gateway']),
+            'mgmt_ip_dns1'            => $this->pickDetailValue($sources, ['mgmt_ip_dns1']),
+            'mgmt_ip_dns2'            => $this->pickDetailValue($sources, ['mgmt_ip_dns2']),
+            'tr069_profiles'          => $this->buildTr069ProfileOptions($currentProfile, $config),
+            'mgmt_vlan_options'       => $this->buildMgmtVlanOptions($oltId, $currentVlan, $config, $sources),
+            'static_supported'        => true,
+            'notice'                  => 'Tras cambiar la VLAN de gestión, verifique los puertos Ethernet y actualice las VLAN si corresponde.',
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<int, string>
+     */
+    private function buildTr069ProfileOptions(?string $currentProfile, array $config): array
+    {
+        $items = array_values(array_unique(array_filter([
+            $currentProfile,
+            (string) ($config['tr069_profile'] ?? ''),
+            'SmartOLT',
+        ])));
+
+        return $items !== [] ? $items : ['SmartOLT'];
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @param  array<int, array<string, mixed>|null>  $sources
+     * @return array<int, array{id: string, label: string}>
+     */
+    private function buildMgmtVlanOptions(?string $oltId, ?string $currentVlan, array $config, array $sources): array
+    {
+        $options = [];
+        $push = function (?string $id, ?string $label = null) use (&$options): void {
+            $id = trim((string) $id);
+            if ($id === '') {
+                return;
+            }
+
+            foreach ($options as $option) {
+                if ($option['id'] === $id) {
+                    return;
+                }
+            }
+
+            $options[] = [
+                'id'    => $id,
+                'label' => $label && trim($label) !== '' ? trim($label) : $id,
+            ];
+        };
+
+        $push($currentVlan);
+        $push((string) ($config['mgmt_vlan_id'] ?? ''), (string) ($config['mgmt_vlan_name'] ?? ''));
+
+        $override = $this->settingsService->findOltProvisioningOverride((string) $oltId);
+        if (is_array($override)) {
+            $push((string) ($override['mgmt_vlan_id'] ?? ''), (string) ($override['mgmt_vlan_name'] ?? ''));
+        }
+
+        foreach ($this->settingsService->defaultOltProvisioningOverrides() as $override) {
+            $push((string) ($override['mgmt_vlan_id'] ?? ''), (string) ($override['mgmt_vlan_name'] ?? ''));
+        }
+
+        $attached = $this->pickDetailValue($sources, ['attached_vlans', 'vlan', 'user_vlan']);
+        if ($attached !== null) {
+            foreach (preg_split('/\s*,\s*/', $attached) ?: [] as $vlan) {
+                $push($vlan);
+            }
+        }
+
+        if ($options === []) {
+            $push('999');
+        }
+
+        return $options;
+    }
+
+    private function normalizeMgmtIpMode(string $mode): string
+    {
+        $token = strtolower(trim($mode));
+
+        return match (true) {
+            in_array($token, ['inactive', 'inactivo', 'disabled', 'disable', 'off', 'no'], true) => 'inactive',
+            in_array($token, ['static', 'estatico', 'estático'], true) => 'static',
+            in_array($token, ['dhcp'], true) => 'dhcp',
+            default => 'dhcp',
+        };
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>|null>  $sources
+     * @param  array<int, string>  $keys
+     */
+    private function parseBoolDetailValue(array $sources, array $keys): bool
+    {
+        $value = $this->pickDetailValue($sources, $keys);
+        if ($value === null) {
+            return false;
+        }
+
+        $token = strtolower(trim($value));
+
+        return in_array($token, ['1', 'true', 'yes', 'enabled', 'on', 'si', 'sí'], true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $dualRx
+     */
+    private function formatDetailRxDisplay(array $dualRx): ?string
+    {
+        $onuDbm = $dualRx['onu']['dbm'] ?? null;
+        $oltDbm = $dualRx['olt']['dbm'] ?? null;
+
+        if ($onuDbm !== null && $oltDbm !== null) {
+            return sprintf('%.2f dBm / %.2f dBm', $onuDbm, $oltDbm);
+        }
+
+        if ($onuDbm !== null) {
+            return sprintf('%.2f dBm', $onuDbm);
+        }
+
+        if ($oltDbm !== null) {
+            return sprintf('%.2f dBm', $oltDbm);
+        }
+
+        $display = $dualRx['display'] ?? null;
+        if (! is_string($display) || trim($display) === '') {
+            return null;
+        }
+
+        $compact = preg_replace('/^Señal Rx ONU\/OLT:\s*/u', '', trim($display));
+
+        return $compact !== '' ? $compact : $display;
+    }
+
     private function parseSignalDbm(mixed $value): ?float
     {
         if (! $this->isValidSignalValue($value)) {
@@ -2942,11 +4562,52 @@ class SmartoltPortalService
     {
         $vlan = trim((string) ($config['mgmt_vlan_id'] ?? '3002'));
 
-        return $this->callOnuAction(self::SET_MGMT_IP_DHCP_PATH, $externalId, array_filter([
-            'vlan'            => $vlan,
-            'tr069_profile'   => (string) ($config['tr069_profile'] ?? 'SmartOLT'),
-            'mgmt_ip_mode'    => 'DHCP',
-        ]));
+        $form = array_filter([
+            'vlan'                          => $vlan,
+            'tr069_profile'                 => (string) ($config['tr069_profile'] ?? 'SmartOLT'),
+            'mgmt_ip_mode'                  => 'DHCP',
+            'allow_remote_access_from_wan'  => ($config['allow_remote_wan'] ?? false) ? '1' : '0',
+        ], fn ($value) => $value !== null && $value !== '');
+
+        return $this->callOnuAction(self::SET_MGMT_IP_DHCP_PATH, $externalId, $form);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function setOnuMgmtIpInactive(string $externalId): array
+    {
+        return $this->callOnuAction(self::SET_MGMT_IP_INACTIVE_PATH, $externalId, []);
+    }
+
+    /**
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    public function setOnuMgmtIpStatic(string $externalId, array $config): array
+    {
+        $ip = trim((string) ($config['mgmt_ip_address'] ?? ''));
+        $mask = trim((string) ($config['mgmt_ip_subnet_mask'] ?? ''));
+        $gateway = trim((string) ($config['mgmt_ip_default_gateway'] ?? ''));
+        $dns1 = trim((string) ($config['mgmt_ip_dns1'] ?? ''));
+        $vlan = trim((string) ($config['mgmt_vlan_id'] ?? ''));
+
+        if ($ip === '' || $mask === '' || $gateway === '') {
+            throw new RuntimeException('Complete IP, máscara y gateway para IP de gestión estática.');
+        }
+
+        $form = array_filter([
+            'vlan'                          => $vlan,
+            'tr069_profile'                 => (string) ($config['tr069_profile'] ?? 'SmartOLT'),
+            'ip_address'                    => $ip,
+            'subnet_mask'                   => $mask,
+            'default_gateway'               => $gateway,
+            'dns1'                          => $dns1 !== '' ? $dns1 : null,
+            'dns2'                          => trim((string) ($config['mgmt_ip_dns2'] ?? '')) ?: null,
+            'allow_remote_access_from_wan'  => ($config['allow_remote_wan'] ?? false) ? '1' : '0',
+        ], fn ($value) => $value !== null && $value !== '');
+
+        return $this->callOnuAction(self::SET_MGMT_IP_STATIC_PATH, $externalId, $form);
     }
 
     /**
@@ -3583,31 +5244,70 @@ class SmartoltPortalService
 
         if ($info !== '') {
             if (preg_match('/Match state\s*:\s*(\S+)/i', $info, $matches)) {
-                $matchState = strtolower(trim($matches[1]));
+                $matchState = strtolower(trim($matches[1], " \t\n\r\0\x0B.,;"));
             }
             if (preg_match('/Run state\s*:\s*(\S+)/i', $info, $matches)) {
-                $runState = strtolower(trim($matches[1]));
+                $runState = strtolower(trim($matches[1], " \t\n\r\0\x0B.,;"));
             }
         }
 
-        $failedResync = $configuredRow['is_failed_resync_config'] ?? null;
-        $failedResync = $failedResync === '1' || $failedResync === 1 || $failedResync === true;
+        $failedResyncFromList = $configuredRow['is_failed_resync_config'] ?? null;
+        $failedResyncFromList = $failedResyncFromList === '1'
+            || $failedResyncFromList === 1
+            || $failedResyncFromList === true;
 
-        $needsResync = $failedResync
-            || $matchState === 'mismatch'
-            || $matchState === 'initial';
+        $runOnline = is_string($runState) && (
+            str_contains($runState, 'online')
+            || $runState === 'up'
+            || $runState === 'working'
+        );
+
+        // Live OLT match state overrides a stale list flag from cache.
+        if ($matchState === 'match' || ($matchState === 'initial' && $runOnline)) {
+            $failedResync = false;
+        } elseif ($matchState === 'mismatch' && ! $runOnline) {
+            $failedResync = true;
+        } elseif ($matchState === 'mismatch' && $runOnline) {
+            // Online + mismatch is common on Huawei while service still works.
+            $failedResync = false;
+        } else {
+            $failedResync = $failedResyncFromList;
+        }
+
+        // Only push resync when the ONU is not online yet or match is broken offline.
+        $needsResync = false;
+        if ($matchState === 'mismatch' && ! $runOnline) {
+            $needsResync = true;
+        } elseif ($matchState === 'initial' && ! $runOnline) {
+            $needsResync = true;
+        } elseif ($failedResync && $matchState !== 'match' && ! $runOnline) {
+            $needsResync = true;
+        }
+
+        $message = null;
+        $severity = null;
+        if ($matchState === 'mismatch' && $runOnline) {
+            // Informational only: service is up; OLT still reports config drift.
+            $message = 'La OLT reporta Match state: mismatch (la configuración deseada no coincide del todo). El servicio puede funcionar con normalidad; revise perfiles en SmartOLT solo si hay fallas.';
+            $severity = 'info';
+        } elseif ($matchState === 'mismatch' || ($failedResync && $matchState !== 'initial' && $matchState !== 'match')) {
+            $message = 'Los ajustes de esta ONU no están completamente sincronizados con la OLT. Use «Resincronizar configuración» en SmartOLT o el botón de abajo.';
+            $severity = 'warning';
+        } elseif ($matchState === 'initial' && ! $runOnline) {
+            $message = 'La ONU aún no terminó de aplicar la configuración en la OLT. Espere unos segundos o use «Resincronizar configuración».';
+            $severity = 'warning';
+        }
 
         return [
             'match_state'      => $matchState,
             'run_state'        => $runState,
             'failed_resync'    => $failedResync,
             'needs_resync'     => $needsResync,
-            'wifi_blocked'     => $matchState === 'mismatch',
+            'wifi_blocked'     => $matchState === 'mismatch' && ! $runOnline,
             'can_resync'       => true,
-            'message'          => $needsResync
-                ? 'Los ajustes de esta ONU no están completamente sincronizados con la OLT. Use «Resincronizar configuración» en SmartOLT o el botón de abajo.'
-                : null,
-            'wifi_message'     => $matchState === 'mismatch'
+            'severity'        => $severity,
+            'message'          => $message,
+            'wifi_message'     => ($matchState === 'mismatch' && ! $runOnline)
                 ? 'Match state: mismatch en la OLT. Corrija la sincronización antes de cambiar WiFi por API OMCI.'
                 : null,
         ];

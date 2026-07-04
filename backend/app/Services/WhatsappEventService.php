@@ -18,10 +18,6 @@ use Throwable;
 
 class WhatsappEventService
 {
-    public function __construct(
-        private readonly CompanyProfileService $companyProfile,
-    ) {}
-
     public const EVENT_INSTALLATION_CREATED = 'installation_created';
 
     public const EVENT_SALES_PROSPECT_CREATED = 'sales_prospect_created';
@@ -35,6 +31,7 @@ class WhatsappEventService
     public const EVENT_TICKET_CLOSED = 'ticket_closed';
 
     public function __construct(
+        private readonly CompanyProfileService $companyProfile,
         private readonly CrmWhatsappSettingsService $crmSettingsService,
         private readonly CrmWhatsappService $crmWhatsappService,
         private readonly MessageTemplateService $messageTemplateService,

@@ -13,9 +13,14 @@ class SmartoltService
 
     public const DEFAULT_TIMEOUT_SECONDS = 15;
 
+    /** Full ONU inventory can take minutes on large OLTs (1000+ ONUs). */
+    public const CONFIGURED_ONUS_TIMEOUT_SECONDS = 150;
+
+    public const PENDING_ONUS_TIMEOUT_SECONDS = 60;
+
     public const AUTHORIZE_TIMEOUT_SECONDS = 120;
 
-    public const RESYNC_TIMEOUT_SECONDS = 90;
+    public const RESYNC_TIMEOUT_SECONDS = 45;
 
     public const DEFAULT_TEST_ENDPOINT = 'get_all_onus_details';
 
@@ -240,8 +245,13 @@ class SmartoltService
     /**
      * @return array{ok: bool, status: int, body: array<string, mixed>|null, raw_body: string|null}
      */
-    public function request(string $method, string $path, ?string $apiKey = null, ?string $baseUrl = null): array
-    {
+    public function request(
+        string $method,
+        string $path,
+        ?string $apiKey = null,
+        ?string $baseUrl = null,
+        ?int $timeoutSeconds = null,
+    ): array {
         $setting = $this->settingsService->get();
         $apiKey ??= $setting->decrypted_api_key;
         $baseUrl ??= $this->resolveBaseUrl($setting->base_url);
@@ -258,7 +268,7 @@ class SmartoltService
 
         $http = Http::acceptJson()
             ->withHeaders($this->buildHeaders($apiKey))
-            ->timeout(self::TIMEOUT_SECONDS);
+            ->timeout($timeoutSeconds ?? self::TIMEOUT_SECONDS);
 
         if (app()->environment('local')) {
             $http = $http->withoutVerifying();

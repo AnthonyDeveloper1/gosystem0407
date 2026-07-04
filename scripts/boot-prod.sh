@@ -22,9 +22,11 @@ if [[ ! -f deploy/nginx/ssl.conf ]]; then
 fi
 mkdir -p deploy/nginx/certs
 
+# Boot debe levantar rápido; solo compila si falta dist.
+# Tras cambios de código use: scripts/deploy-prod.sh o scripts/release-smartolt.sh
 if [[ ! -f frontend/dist/index.html ]]; then
   echo "[boot] dist/ ausente — build frontend..."
-  (cd frontend && npm ci && npm run build)
+  bash "$ROOT/scripts/build-frontend.sh"
 fi
 
 echo "[boot] Levantando stack GO Systems..."

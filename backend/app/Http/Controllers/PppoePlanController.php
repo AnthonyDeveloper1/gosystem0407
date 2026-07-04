@@ -23,10 +23,16 @@ class PppoePlanController extends Controller
         $plans = PppoePlan::query()
             ->with('router:id,name,host')
             ->orderByDesc('created_at')
-            ->get()
-            ->map(fn (PppoePlan $p) => $this->formatPlan($p));
+            ->get();
 
-        return response()->json(['data' => $plans]);
+        $usageCounts = $this->usageCountsByPlanIds($plans->pluck('id')->all());
+
+        $data = $plans->map(fn (PppoePlan $p) => $this->formatPlan(
+            $p,
+            $usageCounts[$p->id] ?? 0,
+        ));
+
+        return response()->json(['data' => $data]);
     }
 
     public function store(Request $request): JsonResponse
@@ -45,7 +51,7 @@ class PppoePlanController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Plan registrado correctamente.',
-            'data'    => $this->formatPlan($plan),
+            'data'    => $this->formatPlan($plan, $this->usageCountForPlan($plan->id)),
         ], 201);
     }
 
@@ -53,7 +59,7 @@ class PppoePlanController extends Controller
     {
         $pppoePlan->load('router:id,name,host');
 
-        return response()->json(['data' => $this->formatPlan($pppoePlan)]);
+        return response()->json(['data' => $this->formatPlan($pppoePlan, $this->usageCountForPlan($pppoePlan->id))]);
     }
 
     public function update(Request $request, PppoePlan $pppoePlan): JsonResponse
@@ -70,7 +76,7 @@ class PppoePlanController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Plan actualizado correctamente.',
-            'data'    => $this->formatPlan($pppoePlan),
+            'data'    => $this->formatPlan($pppoePlan, $this->usageCountForPlan($pppoePlan->id)),
         ]);
     }
 
@@ -156,7 +162,7 @@ class PppoePlanController extends Controller
         return $validated;
     }
 
-    private function formatPlan(PppoePlan $plan): array
+    private function formatPlan(PppoePlan $plan, int $usageCount = 0): array
     {
         return [
             'id'              => $plan->id,
@@ -175,8 +181,67 @@ class PppoePlanController extends Controller
             'moneda'          => $plan->moneda,
             'notas'           => $plan->notas,
             'estado'          => $plan->estado,
+            'usage_count'     => $usageCount,
             'created_at'      => $plan->created_at?->toIso8601String(),
             'updated_at'      => $plan->updated_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * @param  array<int, int|string>  $planIds
+     * @return array<int, int>
+     */
+    private function usageCountsByPlanIds(array $planIds): array
+    {
+        $planIds = array_values(array_unique(array_map('intval', $planIds)));
+        $counts = array_fill_keys($planIds, 0);
+
+        if ($planIds === [] || ! Schema::hasTable('clients')) {
+            return $counts;
+        }
+
+        $base = DB::table('clients');
+        $this->applyClientUsageScope($base);
+
+        if (Schema::hasColumn('clients', 'pppoe_plan_id')) {
+            $rows = (clone $base)
+                ->select('pppoe_plan_id', DB::raw('COUNT(*) as aggregate'))
+                ->whereIn('pppoe_plan_id', $planIds)
+                ->whereNotNull('pppoe_plan_id')
+                ->groupBy('pppoe_plan_id')
+                ->get();
+
+            foreach ($rows as $row) {
+                $counts[(int) $row->pppoe_plan_id] = ($counts[(int) $row->pppoe_plan_id] ?? 0) + (int) $row->aggregate;
+            }
+        }
+
+        if (Schema::hasColumn('clients', 'plan_id')) {
+            $legacy = (clone $base)
+                ->select('plan_id', DB::raw('COUNT(*) as aggregate'))
+                ->whereIn('plan_id', $planIds)
+                ->whereNotNull('plan_id')
+                ->when(Schema::hasColumn('clients', 'pppoe_plan_id'), fn ($query) => $query->whereNull('pppoe_plan_id'))
+                ->groupBy('plan_id')
+                ->get();
+
+            foreach ($legacy as $row) {
+                $counts[(int) $row->plan_id] = ($counts[(int) $row->plan_id] ?? 0) + (int) $row->aggregate;
+            }
+        }
+
+        return $counts;
+    }
+
+    private function usageCountForPlan(int $planId): int
+    {
+        return $this->usageCountsByPlanIds([$planId])[$planId] ?? 0;
+    }
+
+    private function applyClientUsageScope(\Illuminate\Database\Query\Builder $query): void
+    {
+        if (Schema::hasColumn('clients', 'estado')) {
+            $query->whereNotIn('estado', ['baja', 'pre_registro']);
+        }
     }
 }

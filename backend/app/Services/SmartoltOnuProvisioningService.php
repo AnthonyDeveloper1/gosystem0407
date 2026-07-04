@@ -55,7 +55,7 @@ class SmartoltOnuProvisioningService
             }
         }
 
-        $config = $this->settingsService->getProvisioningConfig();
+        $config = $this->settingsService->resolveProvisioningConfigForInstallation($installation);
         if (! ($config['enabled'] ?? false) && ! $force) {
             throw new RuntimeException('El aprovisionamiento TR069/PPPoE está desactivado en Configuración → SmartOLT.');
         }

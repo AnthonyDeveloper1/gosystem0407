@@ -48,6 +48,7 @@ const COLUMN_DEFS = [
   { key: 'sel', label: 'Sel.', locked: true },
   { key: 'nombre', label: 'Nombre', locked: true },
   { key: 'estado', label: 'Estado' },
+  { key: 'deuda', label: 'Deuda' },
   { key: 'codigo_pago', label: 'Cód. pago' },
   { key: 'telefono', label: 'Teléfono' },
   { key: 'documento', label: 'Documento' },
@@ -66,6 +67,8 @@ const COLUMN_DEFS = [
 const DEFAULT_VISIBLE_COLUMNS = {
   sel: true,
   nombre: true,
+  estado: true,
+  deuda: true,
   codigo_pago: true,
   telefono: true,
   documento: true,
@@ -76,7 +79,6 @@ const DEFAULT_VISIBLE_COLUMNS = {
   plan: true,
   modo: true,
   costo_mensual: true,
-  estado: true,
   router: false,
   creado: false,
   acciones: true,
@@ -173,6 +175,14 @@ function comercialBadge(row) {
     factura_pendiente: { label: 'Factura pend.', cls: 'badge-amber' },
   }
   return map[row.estado_comercial] ?? { label: row.estado_comercial ?? '—', cls: 'badge-neutral' }
+}
+
+function debtBadge(row) {
+  const amount = Math.max(0, Number(row?.debt_amount ?? 0))
+  if (amount <= 0) {
+    return { label: formatMoney(amount), cls: 'badge-debt-zero' }
+  }
+  return { label: formatMoney(amount), cls: 'badge-debt' }
 }
 
 function conexionBadge(row) {
@@ -745,6 +755,7 @@ onMounted(load)
                 <th v-if="isColVisible('sel')" class="w-10">Sel.</th>
                 <th v-if="isColVisible('nombre')">Nombre</th>
                 <th v-if="isColVisible('estado')">Estado</th>
+                <th v-if="isColVisible('deuda')">Deuda</th>
                 <th v-if="isColVisible('codigo_pago')">Cód. pago</th>
                 <th v-if="isColVisible('telefono')">Teléfono</th>
                 <th v-if="isColVisible('documento')">Documento</th>
@@ -771,6 +782,7 @@ onMounted(load)
                     <option value="moroso">Moroso</option>
                   </select>
                 </th>
+                <th v-if="isColVisible('deuda')" />
                 <th v-if="isColVisible('codigo_pago')"><input v-model="colFilters.codigo_pago" type="text" class="data-table-pro__filter-input" placeholder="Filtrar..." /></th>
                 <th v-if="isColVisible('telefono')" />
                 <th v-if="isColVisible('documento')"><input v-model="colFilters.documento" type="text" class="data-table-pro__filter-input" placeholder="Filtrar..." /></th>
@@ -813,6 +825,7 @@ onMounted(load)
                     </RouterLink>
                   </td>
                   <td v-if="isColVisible('estado')"><span :class="['badge', serviceBadge(row).cls]">{{ serviceBadge(row).label }}</span></td>
+                  <td v-if="isColVisible('deuda')"><span :class="debtBadge(row).cls">{{ debtBadge(row).label }}</span></td>
                   <td v-if="isColVisible('codigo_pago')" class="font-mono text-xs whitespace-nowrap">{{ row.codigo_pago ?? '—' }}</td>
                   <td v-if="isColVisible('telefono')" class="whitespace-nowrap">
                     <span class="client-phone-cell">{{ row.telefono_1 || '—' }}</span>
@@ -1071,6 +1084,20 @@ onMounted(load)
 .badge-amber { @apply bg-amber-50 text-amber-700 border border-amber-100; }
 .badge-red { @apply bg-red-50 text-red-700 border border-red-100; }
 .badge-neutral { @apply bg-gray-50 text-gray-600 border border-gray-100; }
+
+.badge-debt {
+  @apply inline-block px-1 py-px rounded text-[10px] font-semibold leading-none whitespace-nowrap;
+  background-color: #e53935;
+  color: #fff;
+  border: none;
+}
+
+.badge-debt-zero {
+  @apply inline-block text-[10px] font-medium text-gray-500 leading-none;
+  background: none;
+  border: none;
+  padding: 0;
+}
 
 .btn-danger {
   @apply inline-flex items-center justify-center rounded-xl bg-primary text-white font-semibold

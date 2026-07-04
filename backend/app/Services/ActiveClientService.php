@@ -64,8 +64,12 @@ class ActiveClientService
         }
 
         $clients = $query->orderByDesc('updated_at')->get();
+        $debtByClient = $this->debtAmountsByClientIds($clients->pluck('id')->all());
 
-        return $clients->map(fn (Client $c) => $this->formatListItem($c))->values()->all();
+        return $clients
+            ->map(fn (Client $c) => $this->formatListItem($c, $debtByClient[$c->id] ?? 0.0))
+            ->values()
+            ->all();
     }
 
     public function conexiones(): array
@@ -684,7 +688,7 @@ class ActiveClientService
         return 'pendiente';
     }
 
-    private function formatListItem(Client $client): array
+    private function formatListItem(Client $client, float $debtAmount = 0.0): array
     {
         $installation = $client->installations->first();
 
@@ -704,6 +708,7 @@ class ActiveClientService
             'estado'              => $client->estado,
             'service_status'      => $client->service_status,
             'estado_comercial'    => $this->estadoComercial($client),
+            'debt_amount'         => round($debtAmount, 2),
             'tecnologia'          => $client->tecnologia,
             'modo_cobro'          => $client->modo_cobro,
             'precio_referencia'   => $client->precio_referencia ? (float) $client->precio_referencia : null,
@@ -733,7 +738,8 @@ class ActiveClientService
 
     private function formatDetail(Client $client): array
     {
-        $item = $this->formatListItem($client);
+        $debtAmount = $this->debtAmountsByClientIds([$client->id])[$client->id] ?? 0.0;
+        $item = $this->formatListItem($client, $debtAmount);
         $installation = $client->installations->first();
 
         $item['installation'] = $installation ? [
@@ -825,6 +831,35 @@ class ActiveClientService
             'evidencias_total'    => $client->evidence()->count(),
             'documentos_total'    => $client->contracts()->count(),
         ];
+    }
+
+    /**
+     * Suma de facturas pendientes/vencidas/cortadas por cliente.
+     *
+     * @param  array<int, int|string>  $clientIds
+     * @return array<int, float>
+     */
+    private function debtAmountsByClientIds(array $clientIds): array
+    {
+        $clientIds = array_values(array_unique(array_map('intval', $clientIds)));
+        $amounts = array_fill_keys($clientIds, 0.0);
+
+        if ($clientIds === []) {
+            return $amounts;
+        }
+
+        $rows = DB::table('invoices')
+            ->select('client_id', DB::raw('SUM(total) as debt_amount'))
+            ->whereIn('client_id', $clientIds)
+            ->whereIn('estado', ['pendiente', 'vencida', 'cortada'])
+            ->groupBy('client_id')
+            ->get();
+
+        foreach ($rows as $row) {
+            $amounts[(int) $row->client_id] = round((float) $row->debt_amount, 2);
+        }
+
+        return $amounts;
     }
 
     private function estadoComercial(Client $client): string

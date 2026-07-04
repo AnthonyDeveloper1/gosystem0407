@@ -17,10 +17,8 @@ fi
 
 mkdir -p deploy/nginx/certs
 
-if [[ ! -d frontend/dist ]] || [[ -z "$(ls -A frontend/dist 2>/dev/null)" ]]; then
-  echo "[..] Construyendo frontend..."
-  (cd frontend && npm ci && npm run build)
-fi
+echo "[..] Construyendo frontend (siempre)..."
+bash "$ROOT/scripts/build-frontend.sh"
 
 echo "[..] Construyendo e iniciando servicios..."
 docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build

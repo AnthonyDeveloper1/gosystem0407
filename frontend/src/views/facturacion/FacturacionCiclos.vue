@@ -52,6 +52,7 @@ const inactivateModal = ref(null)
 const deleteModal = ref(null)
 const togglingId = ref(null)
 const pendingSaveCycle = ref(null)
+const selectedCycleId = ref(null)
 
 const CREAR_FACTURA_OPTIONS = [
   { value: 'mismo_dia', label: 'Mismo día' },
@@ -88,6 +89,14 @@ const ciclosActivos = computed(() => ciclos.value.filter((c) => c.estado === 'ac
 
 const ciclosActivosCount = computed(() => ciclosActivos.value.length)
 
+const selectedCycle = computed(() =>
+  ciclosOrdenadosVista.value.find((c) => c.id === selectedCycleId.value) ?? null,
+)
+
+const selectedCycleForm = computed(() =>
+  selectedCycle.value ? editForms[selectedCycle.value.id] ?? null : null,
+)
+
 const ciclosActivosParaSimular = computed(() => ciclosActivos.value)
 
 const processOptions = computed(() => {
@@ -113,6 +122,41 @@ function cycleEstadoBadge(cycle) {
 
 function cycleEstadoLabel(cycle) {
   return cycleIsInactive(cycle) ? 'Inactivo' : 'Activo'
+}
+
+function selectCycle(cycle) {
+  selectedCycleId.value = cycle?.id ?? null
+}
+
+function cycleCrearFacturaLabel(cycle) {
+  const form = editForms[cycle.id]
+  const modo = form?.crear_factura_modo ?? cycle.crear_factura_modo
+  return CREAR_FACTURA_OPTIONS.find((o) => o.value === modo)?.label ?? modo ?? '—'
+}
+
+function cycleDiaPago(cycle) {
+  const form = editForms[cycle.id]
+  return form?.dia_pago ?? cycle.dia_pago ?? cycle.dia_generacion_factura ?? '—'
+}
+
+function cycleDiasGracia(cycle) {
+  const form = editForms[cycle.id]
+  return form?.dias_gracia ?? cycle.dias_gracia ?? 0
+}
+
+function activateSelectedCycle() {
+  if (!selectedCycle.value || !cycleIsInactive(selectedCycle.value)) return
+  requestToggleEstado(selectedCycle.value)
+}
+
+function inactivateSelectedCycle() {
+  if (!selectedCycle.value || cycleIsInactive(selectedCycle.value)) return
+  requestToggleEstado(selectedCycle.value)
+}
+
+function saveSelectedCycle() {
+  if (!selectedCycle.value) return
+  requestSaveCycle(selectedCycle.value)
 }
 
 const createPreview = computed(() => computeCyclePreview(createForm))
@@ -309,22 +353,41 @@ async function savePoliticaComercial() {
   }
 }
 
-async function saveConfig() {
-  if (!auth.isAdmin) return
+async function saveConfig(successMessage = 'Configuración general guardada.') {
+  if (!auth.isAdmin) return false
   savingConfig.value = true
   error.value = ''
   try {
     const { data } = await billingApi.saveConfig(buildConfigSavePayload())
     if (!data?.success || !data?.data) {
       goToast.error(data?.message ?? 'El servidor no confirmó el guardado.')
-      return
+      return false
     }
     syncConfigFromData(data.data)
-    goToast.success(data.message ?? 'Configuración general guardada.')
+    goToast.success(data.message ?? successMessage)
+    return true
   } catch (e) {
     goToast.apiError(e, 'No se pudo guardar la configuración general.')
+    return false
   } finally {
     savingConfig.value = false
+  }
+}
+
+async function setFacturacionAutomatica(enabled) {
+  if (!auth.isAdmin || savingConfig.value) return
+  const next = Boolean(enabled)
+  const previous = Boolean(configForm.facturacion_automatica)
+  if (previous === next) return
+
+  configForm.facturacion_automatica = next
+  const ok = await saveConfig(
+    next
+      ? 'Facturación automática activada.'
+      : 'Facturación automática desactivada.',
+  )
+  if (!ok) {
+    configForm.facturacion_automatica = previous
   }
 }
 
@@ -448,6 +511,9 @@ async function deleteCycle(cycle) {
     }
     ciclos.value = ciclos.value.filter((c) => c.id !== cycle.id)
     delete editForms[cycle.id]
+    if (selectedCycleId.value === cycle.id) {
+      selectedCycleId.value = null
+    }
     deleteModal.value = null
     goToast.success('Ciclo eliminado.')
     sinCiclosActivos.value = ciclosActivosCount.value === 0
@@ -508,205 +574,310 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="page-content" data-module="app">
+  <div class="page-content tech-module billing-maestro" data-module="tech">
     <ModuleHeader
       eyebrow="Ajustes"
       title="Facturación maestro"
       subtitle="Configuración central de ciclos, reglas y parámetros de facturación."
     >
       <template #actions>
-        <button v-if="auth.isAdmin" type="button" class="btn-primary !text-xs !py-2 !px-3" @click="openCreateModal">
+        <button v-if="auth.isAdmin" type="button" class="tech-btn tech-btn--primary" @click="openCreateModal">
           + Nuevo ciclo
         </button>
-        <button type="button" class="btn-secondary !text-xs" :disabled="loading" @click="load">Actualizar</button>
+        <button type="button" class="tech-btn" :disabled="loading" @click="load">Actualizar</button>
       </template>
     </ModuleHeader>
 
-    <div v-if="error" class="alert-error">{{ error }}</div>
-    <div v-if="!loading && sinCiclosActivos" class="alert-error !bg-amber-50 !border-amber-200 !text-amber-900">
+    <div v-if="error" class="tech-module__feedback tech-module__feedback--error">{{ error }}</div>
+    <div v-if="!loading && sinCiclosActivos" class="tech-module__feedback tech-module__feedback--warn">
       No hay ciclos activos. La facturación automática no podrá generar facturas hasta que actives al menos un ciclo.
     </div>
-    <div v-if="loading" class="text-center py-10 text-gray-400 text-sm">Cargando...</div>
 
-    <template v-else>
-      <section class="section-card mb-3">
-        <div class="card-header-go">
-          <h2 class="card-header-go__title">Configuración general</h2>
-          <span :class="['badge text-[10px]', configForm.estado === 'activo' ? 'badge-primary' : 'badge-neutral']">
-            {{ configForm.estado === 'activo' ? 'Activo' : 'Inactivo' }}
-          </span>
+    <div v-if="loading" class="billing-maestro__stack">
+      <section class="billing-panel">
+        <div class="billing-panel__body">
+          <div class="tech-empty">Cargando configuración...</div>
         </div>
-        <form class="card-compact__body space-y-3" @submit.prevent="saveConfig">
-          <div class="config-grid">
-            <div>
-              <label class="bill-label">Modo de facturación</label>
-              <select v-model="configForm.modo_facturacion" class="input !py-1.5 !text-sm" :disabled="!auth.isAdmin">
-                <option value="prepago">Prepago</option>
-                <option value="postpago">Postpago</option>
-              </select>
-            </div>
-            <div>
-              <label class="bill-label">Moneda</label>
-              <input v-model="configForm.moneda" type="text" class="input !py-1.5 !text-sm bg-gray-50" disabled />
-            </div>
-            <div>
-              <label class="bill-label">IGV por defecto (%)</label>
-              <input v-model.number="configForm.igv_porcentaje" type="number" step="0.01" min="0" class="input !py-1.5 !text-sm" :disabled="!auth.isAdmin" />
-            </div>
-            <div>
-              <label class="bill-label">Estado</label>
-              <select v-model="configForm.estado" class="input !py-1.5 !text-sm" :disabled="!auth.isAdmin">
-                <option value="activo">Activo</option>
-                <option value="inactivo">Inactivo</option>
-              </select>
-            </div>
-            <div class="config-toggle">
-              <label class="bill-label">Facturación automática</label>
-              <label class="toggle-row">
-                <input v-model="configForm.facturacion_automatica" type="checkbox" class="rounded border-gray-300 text-primary accent-primary" :disabled="!auth.isAdmin" />
-                <span>{{ configForm.facturacion_automatica ? 'ON' : 'OFF' }}</span>
-              </label>
-            </div>
-            <div class="config-toggle">
-              <label class="bill-label">Corte automático futuro</label>
-              <div class="toggle-row text-gray-400">
-                <input type="checkbox" disabled class="rounded border-gray-200 opacity-50" />
-                <span>Próximamente</span>
-              </div>
-            </div>
-          </div>
-          <div v-if="auth.isAdmin" class="flex flex-wrap gap-2 pt-1 border-t border-gray-100">
-            <button type="submit" class="btn-primary !text-xs !py-2 !px-4 inline-flex items-center gap-1.5" :disabled="savingConfig">
-              {{ savingConfig ? 'Guardando...' : 'Guardar configuración general' }}
-            </button>
-            <button type="button" class="btn-secondary !text-xs !py-2 !px-4" @click="openProcessModal">Procesar ahora</button>
-          </div>
-        </form>
       </section>
+    </div>
 
-      <section class="section-card mb-3">
-        <div class="card-header-go">
-          <div>
-            <h2 class="card-header-go__title">Política comercial</h2>
-            <p class="card-header-go__subtitle">Configuración global del sistema (no depende de ciclos).</p>
-          </div>
-        </div>
-        <form class="card-compact__body space-y-3" @submit.prevent="savePoliticaComercial">
-          <div class="max-w-xs">
-            <label class="bill-label">Máximo de servicios por abonado</label>
-            <select
-              v-model.number="configForm.max_servicios_por_abonado"
-              class="input !py-1.5 !text-sm"
-              :disabled="!auth.isAdmin"
-            >
-              <option v-for="n in 10" :key="n" :value="n">{{ n }}</option>
-            </select>
-            <p class="text-[11px] text-gray-500 mt-1 leading-snug">
-              Define cuántos servicios puede tener como máximo un mismo abonado/documento.
-              Este límite se aplica al registrar nuevos servicios para un mismo DNI/RUC.
-            </p>
-          </div>
-          <div v-if="auth.isAdmin" class="flex flex-wrap gap-2 pt-1 border-t border-gray-100">
-            <button type="submit" class="btn-primary !text-xs !py-2 !px-4" :disabled="savingConfig">
-              {{ savingConfig ? 'Guardando...' : 'Guardar cambios' }}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      <div class="space-y-3 mb-3">
-        <section
-          v-for="cycle in ciclosOrdenadosVista"
-          :key="cycle.id"
-          class="cycle-card section-card"
-          :class="{ 'cycle-card--inactive': cycleIsInactive(cycle) }"
-        >
-          <div class="card-header-go" :class="{ 'card-header-go--muted': cycleIsInactive(cycle) }">
-            <div>
-              <h2 class="card-header-go__title">{{ editForms[cycle.id]?.nombre ?? cycle.nombre }}</h2>
-              <p class="card-header-go__subtitle" :class="{ '!text-primary': !cycleIsInactive(cycle) }">{{ cycleHelpText(cycle) }}</p>
-              <p class="card-header-go__meta">{{ editForms[cycle.id]?.codigo ?? cycle.codigo }}</p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <span :class="['badge text-[10px]', cycleEstadoBadge(cycle)]">{{ cycleEstadoLabel(cycle) }}</span>
-              <button
-                v-if="auth.isAdmin"
-                type="button"
-                class="btn-secondary !text-[10px] !py-1 !px-2"
-                :disabled="togglingId === cycle.id"
-                @click="requestToggleEstado(cycle)"
+    <div v-else class="billing-maestro__stack">
+      <div class="billing-top-row">
+        <!-- Control de facturación -->
+        <section class="billing-panel">
+          <header class="billing-panel__head">
+            <h2 class="billing-panel__title">Control de facturación</h2>
+          </header>
+          <div class="billing-panel__body">
+            <div class="billing-control-row">
+              <span class="bill-label !mb-0">Facturación automática</span>
+              <span
+                :class="[
+                  'badge text-[10px]',
+                  configForm.facturacion_automatica ? 'badge-green' : 'badge-red',
+                ]"
               >
-                {{ cycleIsInactive(cycle) ? 'Activar' : 'Inactivar' }}
+                {{ configForm.facturacion_automatica ? 'Activa' : 'Inactiva' }}
+              </span>
+            </div>
+            <div v-if="auth.isAdmin" class="billing-control-actions">
+              <button
+                type="button"
+                class="tech-btn tech-btn--primary"
+                :disabled="savingConfig || configForm.facturacion_automatica"
+                @click="setFacturacionAutomatica(true)"
+              >
+                Activar
+              </button>
+              <button
+                type="button"
+                class="tech-btn"
+                :disabled="savingConfig || !configForm.facturacion_automatica"
+                @click="setFacturacionAutomatica(false)"
+              >
+                Desactivar
+              </button>
+              <button type="button" class="tech-btn" @click="openProcessModal">
+                Procesar ahora
               </button>
             </div>
           </div>
+        </section>
 
-          <form v-if="auth.isAdmin && editForms[cycle.id]" class="cycle-form cycle-card__body" @submit.prevent="requestSaveCycle(cycle)">
+        <!-- Política comercial -->
+        <section class="billing-panel">
+          <header class="billing-panel__head">
+            <div>
+              <h2 class="billing-panel__title">Política comercial</h2>
+              <p class="billing-panel-sub">Límite global de servicios por abonado (no depende de ciclos).</p>
+            </div>
+          </header>
+          <div class="billing-panel__body">
+            <form class="billing-politica-row" @submit.prevent="savePoliticaComercial">
+              <div class="billing-politica-field">
+                <label class="bill-label">Máximo de servicios por abonado</label>
+                <select
+                  v-model.number="configForm.max_servicios_por_abonado"
+                  class="input !py-1.5 !text-sm"
+                  :disabled="!auth.isAdmin"
+                >
+                  <option v-for="n in 10" :key="n" :value="n">{{ n }}</option>
+                </select>
+              </div>
+              <button
+                v-if="auth.isAdmin"
+                type="submit"
+                class="tech-btn tech-btn--primary"
+                :disabled="savingConfig"
+              >
+                {{ savingConfig ? 'Guardando...' : 'Guardar cambios' }}
+              </button>
+            </form>
+          </div>
+        </section>
+      </div>
+
+      <!-- Ciclos: lista -->
+      <section class="billing-panel">
+        <header class="billing-panel__head">
+          <h2 class="billing-panel__title">Ciclos de facturación</h2>
+          <div v-if="auth.isAdmin" class="billing-panel__actions">
+            <button
+              type="button"
+              class="tech-btn tech-btn--primary"
+              :disabled="!selectedCycle || !cycleIsInactive(selectedCycle) || togglingId === selectedCycle?.id"
+              @click="activateSelectedCycle"
+            >
+              Activar
+            </button>
+            <button
+              type="button"
+              class="tech-btn"
+              :disabled="!selectedCycle || cycleIsInactive(selectedCycle) || togglingId === selectedCycle?.id"
+              @click="inactivateSelectedCycle"
+            >
+              Inactivar
+            </button>
+            <button
+              type="button"
+              class="tech-btn tech-btn--primary"
+              :disabled="!selectedCycle || cycleIsInactive(selectedCycle) || savingId === selectedCycle?.id"
+              @click="saveSelectedCycle"
+            >
+              {{ savingId === selectedCycle?.id ? 'Guardando...' : 'Guardar cambios' }}
+            </button>
+          </div>
+        </header>
+        <div class="billing-panel__body">
+          <div v-if="!ciclosOrdenadosVista.length" class="tech-empty">
+            No hay ciclos registrados.
+          </div>
+          <div v-else class="overflow-x-auto billing-cycles-table">
+            <table class="tech-table">
+              <thead>
+                <tr>
+                  <th class="w-8">#</th>
+                  <th>Ciclo</th>
+                  <th>Código</th>
+                  <th>Día de pago</th>
+                  <th>Crear factura</th>
+                  <th>Días de gracia</th>
+                  <th>Corte estimado</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  v-for="(cycle, idx) in ciclosOrdenadosVista"
+                  :key="cycle.id"
+                  class="tech-row billing-cycle-row"
+                  :class="{ 'tech-row--selected': selectedCycleId === cycle.id }"
+                  @click="selectCycle(cycle)"
+                >
+                  <td class="tech-table__num">{{ idx + 1 }}</td>
+                  <td class="font-medium">{{ editForms[cycle.id]?.nombre ?? cycle.nombre }}</td>
+                  <td class="tech-table__mono">{{ editForms[cycle.id]?.codigo ?? cycle.codigo }}</td>
+                  <td>{{ cycleDiaPago(cycle) }}</td>
+                  <td>{{ cycleCrearFacturaLabel(cycle) }}</td>
+                  <td>{{ cycleDiasGracia(cycle) }}</td>
+                  <td class="text-xs text-gray-600">{{ cyclePreview(cycle.id).fecha_corte_label }}</td>
+                  <td>
+                    <span :class="['badge text-[10px]', cycleEstadoBadge(cycle)]">
+                      {{ cycleEstadoLabel(cycle) }}
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Ciclos: detalle -->
+      <section class="billing-panel billing-detail-panel">
+        <header class="billing-panel__head">
+          <div>
+            <h2 class="billing-panel__title">
+              {{ selectedCycle ? (selectedCycleForm?.nombre ?? selectedCycle.nombre) : 'Detalle del ciclo' }}
+            </h2>
+            <p v-if="selectedCycle" class="billing-panel-sub">
+              {{ cycleHelpText(selectedCycle) }}
+              · Clientes asignados: {{ selectedCycle.clientes_asignados }}
+            </p>
+          </div>
+          <div v-if="auth.isAdmin && selectedCycle" class="billing-panel__actions">
+            <button
+              v-if="selectedCycle.puede_eliminarse"
+              type="button"
+              class="tech-btn tech-btn--danger"
+              :disabled="togglingId === selectedCycle.id"
+              @click="requestDelete(selectedCycle)"
+            >
+              Eliminar
+            </button>
+            <button
+              type="button"
+              class="tech-btn tech-btn--primary"
+              :disabled="cycleIsInactive(selectedCycle) || savingId === selectedCycle.id"
+              :title="cycleIsInactive(selectedCycle) ? 'Active el ciclo para guardar cambios' : undefined"
+              @click="saveSelectedCycle"
+            >
+              {{ savingId === selectedCycle.id ? 'Guardando...' : 'Guardar cambios' }}
+            </button>
+          </div>
+        </header>
+        <div class="billing-panel__body billing-detail-body">
+          <div v-if="!selectedCycle" class="tech-empty billing-detail-empty">
+            Seleccione un ciclo para ver o editar su configuración.
+          </div>
+
+          <template v-else-if="auth.isAdmin && selectedCycleForm">
             <div
-              v-if="cycleIsInactive(cycle)"
+              v-if="cycleIsInactive(selectedCycle)"
               class="cycle-inactive-banner"
               role="status"
             >
               Este ciclo está inactivo. Actívelo para editar su configuración y usarlo en la generación de facturas.
             </div>
 
-            <fieldset :disabled="cycleIsInactive(cycle)" class="cycle-form-fieldset border-0 p-0 m-0 min-w-0">
+            <fieldset
+              :disabled="cycleIsInactive(selectedCycle)"
+              class="cycle-form-fieldset billing-detail-form border-0 p-0 m-0 min-w-0"
+            >
               <div class="cycle-form-grid">
                 <div>
                   <label class="bill-label">Nombre del ciclo</label>
-                  <input v-model="editForms[cycle.id].nombre" type="text" class="input !py-1.5 !text-sm" />
+                  <input v-model="selectedCycleForm.nombre" type="text" class="input !py-1.5 !text-sm" />
                 </div>
                 <div>
                   <label class="bill-label">Código interno</label>
-                  <input v-model="editForms[cycle.id].codigo" type="text" class="input !py-1.5 !text-sm font-mono" :disabled="cycle.es_principal" />
+                  <input
+                    v-model="selectedCycleForm.codigo"
+                    type="text"
+                    class="input !py-1.5 !text-sm font-mono"
+                    :disabled="selectedCycle.es_principal"
+                  />
                 </div>
                 <div>
                   <label class="bill-label">Tipo de facturación</label>
-                  <select v-model="editForms[cycle.id].tipo_facturacion" class="input !py-1.5 !text-sm">
+                  <select v-model="selectedCycleForm.tipo_facturacion" class="input !py-1.5 !text-sm">
                     <option value="prepago">Prepago / Adelantado</option>
                     <option value="postpago">Postpago / Vencido</option>
                   </select>
                 </div>
                 <div>
                   <label class="bill-label">Día de pago / vencimiento</label>
-                  <input v-model.number="editForms[cycle.id].dia_pago" type="number" min="1" max="31" class="input !py-1.5 !text-sm" />
+                  <input v-model.number="selectedCycleForm.dia_pago" type="number" min="1" max="31" class="input !py-1.5 !text-sm" />
                 </div>
                 <div class="flex items-end pb-1">
-                  <label class="flex items-center gap-2 text-xs text-gray-700" :class="cycleIsInactive(cycle) ? 'cursor-not-allowed' : 'cursor-pointer'">
-                    <input v-model="editForms[cycle.id].usar_ultimo_dia_si_no_existe" type="checkbox" class="rounded border-gray-300 text-primary accent-primary" />
+                  <label
+                    class="flex items-center gap-2 text-xs text-gray-700"
+                    :class="cycleIsInactive(selectedCycle) ? 'cursor-not-allowed' : 'cursor-pointer'"
+                  >
+                    <input
+                      v-model="selectedCycleForm.usar_ultimo_dia_si_no_existe"
+                      type="checkbox"
+                      class="rounded border-gray-300 text-primary accent-primary"
+                    />
                     Último día si no existe
                   </label>
                 </div>
                 <div>
                   <label class="bill-label">Crear factura</label>
-                  <select v-model="editForms[cycle.id].crear_factura_modo" class="input !py-1.5 !text-sm">
+                  <select v-model="selectedCycleForm.crear_factura_modo" class="input !py-1.5 !text-sm">
                     <option v-for="o in CREAR_FACTURA_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
                   </select>
                 </div>
-                <div v-if="editForms[cycle.id].crear_factura_modo === 'personalizado'">
+                <div v-if="selectedCycleForm.crear_factura_modo === 'personalizado'">
                   <label class="bill-label">Días personalizados</label>
-                  <input v-model.number="editForms[cycle.id].crear_factura_dias_personalizado" type="number" min="0" max="60" class="input !py-1.5 !text-sm" />
+                  <input
+                    v-model.number="selectedCycleForm.crear_factura_dias_personalizado"
+                    type="number"
+                    min="0"
+                    max="60"
+                    class="input !py-1.5 !text-sm"
+                  />
                 </div>
                 <div>
                   <label class="bill-label">Días de gracia</label>
-                  <input v-model.number="editForms[cycle.id].dias_gracia" type="number" min="0" max="31" class="input !py-1.5 !text-sm" />
+                  <input v-model.number="selectedCycleForm.dias_gracia" type="number" min="0" max="31" class="input !py-1.5 !text-sm" />
                 </div>
                 <div>
                   <label class="bill-label">Aplicar corte</label>
-                  <select v-model="editForms[cycle.id].aplicar_corte" class="input !py-1.5 !text-sm">
+                  <select v-model="selectedCycleForm.aplicar_corte" class="input !py-1.5 !text-sm">
                     <option v-for="o in CORTE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
                   </select>
                 </div>
                 <div>
                   <label class="bill-label">Bajar velocidad</label>
-                  <select v-model="editForms[cycle.id].bajar_velocidad" class="input !py-1.5 !text-sm">
+                  <select v-model="selectedCycleForm.bajar_velocidad" class="input !py-1.5 !text-sm">
                     <option :value="false">Desactivar</option>
                     <option :value="true">Activar</option>
                   </select>
                 </div>
                 <div>
                   <label class="bill-label">Tipo impuesto</label>
-                  <select v-model="editForms[cycle.id].tipo_impuesto" class="input !py-1.5 !text-sm">
+                  <select v-model="selectedCycleForm.tipo_impuesto" class="input !py-1.5 !text-sm">
                     <option value="incluido">Impuesto incluido</option>
                     <option value="adicional">Impuesto adicional</option>
                     <option value="sin_impuesto">Sin impuesto</option>
@@ -714,117 +885,136 @@ onMounted(load)
                 </div>
                 <div>
                   <label class="bill-label">IGV (%)</label>
-                  <input v-model.number="editForms[cycle.id].igv_porcentaje" type="number" step="0.01" class="input !py-1.5 !text-sm" />
+                  <input
+                    v-model.number="selectedCycleForm.igv_porcentaje"
+                    type="number"
+                    step="0.01"
+                    class="input !py-1.5 !text-sm"
+                    :class="{ 'bg-gray-50': selectedCycleForm.tipo_impuesto === 'sin_impuesto' }"
+                    :disabled="selectedCycleForm.tipo_impuesto === 'sin_impuesto'"
+                  />
                 </div>
                 <div>
                   <label class="bill-label">Impuesto 1 (%)</label>
-                  <input v-model="editForms[cycle.id].impuesto_1" type="number" step="0.01" class="input !py-1.5 !text-sm" placeholder="Opcional" />
+                  <input
+                    v-model="selectedCycleForm.impuesto_1"
+                    type="number"
+                    step="0.01"
+                    class="input !py-1.5 !text-sm"
+                    :class="{ 'bg-gray-50': selectedCycleForm.tipo_impuesto === 'sin_impuesto' }"
+                    placeholder="Opcional"
+                    :disabled="selectedCycleForm.tipo_impuesto === 'sin_impuesto'"
+                  />
                 </div>
                 <div>
                   <label class="bill-label">Impuesto 2 (%)</label>
-                  <input v-model="editForms[cycle.id].impuesto_2" type="number" step="0.01" class="input !py-1.5 !text-sm" placeholder="Opcional" />
+                  <input
+                    v-model="selectedCycleForm.impuesto_2"
+                    type="number"
+                    step="0.01"
+                    class="input !py-1.5 !text-sm"
+                    :class="{ 'bg-gray-50': selectedCycleForm.tipo_impuesto === 'sin_impuesto' }"
+                    placeholder="Opcional"
+                    :disabled="selectedCycleForm.tipo_impuesto === 'sin_impuesto'"
+                  />
                 </div>
                 <div>
                   <label class="bill-label">Impuesto 3 (%)</label>
-                  <input v-model="editForms[cycle.id].impuesto_3" type="number" step="0.01" class="input !py-1.5 !text-sm" placeholder="Opcional" />
+                  <input
+                    v-model="selectedCycleForm.impuesto_3"
+                    type="number"
+                    step="0.01"
+                    class="input !py-1.5 !text-sm"
+                    :class="{ 'bg-gray-50': selectedCycleForm.tipo_impuesto === 'sin_impuesto' }"
+                    placeholder="Opcional"
+                    :disabled="selectedCycleForm.tipo_impuesto === 'sin_impuesto'"
+                  />
                 </div>
                 <div>
                   <label class="bill-label">Moneda</label>
-                  <input v-model="editForms[cycle.id].moneda" type="text" class="input !py-1.5 !text-sm bg-gray-50" disabled />
+                  <input v-model="selectedCycleForm.moneda" type="text" class="input !py-1.5 !text-sm bg-gray-50" disabled />
                 </div>
                 <div>
                   <label class="bill-label">Hora generación</label>
-                  <input v-model="editForms[cycle.id].hora_generacion" type="time" class="input !py-1.5 !text-sm" />
+                  <input v-model="selectedCycleForm.hora_generacion" type="time" class="input !py-1.5 !text-sm" />
                 </div>
                 <div>
                   <label class="bill-label">Estado</label>
-                  <select v-model="editForms[cycle.id].estado" class="input !py-1.5 !text-sm">
+                  <select v-model="selectedCycleForm.estado" class="input !py-1.5 !text-sm">
                     <option value="activo">Activo</option>
                     <option value="inactivo">Inactivo</option>
                   </select>
                 </div>
               </div>
 
-              <p class="text-[11px] text-gray-500 mt-2">
-                Clientes asignados: {{ cycle.clientes_asignados }} ·
-                {{ cycleIsInactive(cycle) ? 'Vista informativa (ciclo inactivo).' : 'Vista previa en tiempo real según los valores del formulario.' }}
-              </p>
+              <CycleSummaryBoxes
+                class="billing-preview-compact"
+                :preview="cyclePreview(selectedCycle.id)"
+                :attenuated="cycleIsInactive(selectedCycle)"
+              />
 
-              <CycleSummaryBoxes :preview="cyclePreview(cycle.id)" :attenuated="cycleIsInactive(cycle)" />
+              <div v-if="auth.isAdmin" class="billing-detail-footer">
+                <button
+                  type="button"
+                  class="tech-btn tech-btn--primary"
+                  :disabled="cycleIsInactive(selectedCycle) || savingId === selectedCycle.id"
+                  :title="cycleIsInactive(selectedCycle) ? 'Active el ciclo para guardar cambios' : undefined"
+                  @click="saveSelectedCycle"
+                >
+                  {{ savingId === selectedCycle.id ? 'Guardando...' : 'Guardar cambios' }}
+                </button>
+              </div>
             </fieldset>
+          </template>
 
-            <div class="flex flex-wrap justify-end gap-2 pt-3 border-t border-gray-100 mt-3">
-              <button
-                v-if="cycle.puede_eliminarse"
-                type="button"
-                class="btn-secondary !text-xs !text-red-700 !border-red-200"
-                :disabled="togglingId === cycle.id"
-                @click="requestDelete(cycle)"
-              >
-                Eliminar
-              </button>
-              <button
-                type="submit"
-                class="btn-primary !text-xs !py-2 !px-4 inline-flex items-center gap-1.5"
-                :disabled="savingId === cycle.id || cycleIsInactive(cycle)"
-                :title="cycleIsInactive(cycle) ? 'Active el ciclo para guardar cambios' : undefined"
-              >
-                <svg v-if="savingId === cycle.id" class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                  <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-                </svg>
-                {{ savingId === cycle.id ? 'Guardando...' : 'Guardar cambios' }}
-              </button>
-            </div>
-          </form>
-
-          <div v-else class="cycle-card__body">
-            <div
-              v-if="cycleIsInactive(cycle)"
-              class="cycle-inactive-banner mb-2"
-              role="status"
-            >
-              Este ciclo está inactivo. Actívelo para editar su configuración y usarlo en la generación de facturas.
-            </div>
+          <div v-else class="billing-detail-form">
             <CycleSummaryBoxes
-              :preview="cycle.resumen_preview ?? cyclePreview(cycle.id)"
-              :attenuated="cycleIsInactive(cycle)"
+              class="billing-preview-compact"
+              :preview="selectedCycle.resumen_preview ?? cyclePreview(selectedCycle.id)"
+              :attenuated="cycleIsInactive(selectedCycle)"
             />
           </div>
-        </section>
-      </div>
+        </div>
+      </section>
 
-      <div class="card-compact max-w-md">
-        <h3 class="text-sm font-bold text-gray-900 mb-2">Simular periodo</h3>
-        <div class="grid grid-cols-3 gap-2">
-          <div class="col-span-3">
-            <label class="bill-label">Ciclo</label>
-            <select v-model.number="simForm.ciclo_id" class="input !py-1.5 !text-sm" :disabled="!ciclosActivosParaSimular.length">
-              <option v-for="c in ciclosActivosParaSimular" :key="c.id" :value="c.id">{{ c.nombre }}</option>
-            </select>
-            <p v-if="!ciclosActivosParaSimular.length" class="text-[11px] text-amber-700 mt-1">No hay ciclos activos para simular.</p>
+      <!-- Simular periodo -->
+      <section class="billing-panel billing-sim-panel">
+        <header class="billing-panel__head">
+          <h2 class="billing-panel__title">Simular periodo</h2>
+        </header>
+        <div class="billing-panel__body">
+          <div class="billing-sim-grid">
+            <div>
+              <label class="bill-label">Ciclo</label>
+              <select v-model.number="simForm.ciclo_id" class="input !py-1.5 !text-sm" :disabled="!ciclosActivosParaSimular.length">
+                <option v-for="c in ciclosActivosParaSimular" :key="c.id" :value="c.id">{{ c.nombre }}</option>
+              </select>
+              <p v-if="!ciclosActivosParaSimular.length" class="text-[11px] text-amber-700 mt-1">No hay ciclos activos para simular.</p>
+            </div>
+            <div>
+              <label class="bill-label">Mes</label>
+              <select v-model.number="simForm.mes" class="input !py-1.5 !text-sm">
+                <option v-for="m in 12" :key="m" :value="m">{{ m }}</option>
+              </select>
+            </div>
+            <div>
+              <label class="bill-label">Año</label>
+              <input v-model.number="simForm.anio" type="number" min="2020" max="2100" class="input !py-1.5 !text-sm" />
+            </div>
+            <div class="flex items-end">
+              <button type="button" class="tech-btn" :disabled="simulating" @click="simulate">
+                {{ simulating ? 'Calculando...' : 'Simular' }}
+              </button>
+            </div>
           </div>
-          <div>
-            <label class="bill-label">Mes</label>
-            <select v-model.number="simForm.mes" class="input !py-1.5 !text-sm">
-              <option v-for="m in 12" :key="m" :value="m">{{ m }}</option>
-            </select>
-          </div>
-          <div class="col-span-2">
-            <label class="bill-label">Año</label>
-            <input v-model.number="simForm.anio" type="number" min="2020" max="2100" class="input !py-1.5 !text-sm" />
+          <div v-if="simResult" class="billing-sim-result">
+            <p><strong>{{ simResult.ciclo_nombre }}</strong> — {{ simResult.mes_facturacion }}</p>
+            <p>Generación: {{ fmt(simResult.fecha_generacion) }}</p>
+            <p>Periodo: {{ simResult.periodo_label }}</p>
           </div>
         </div>
-        <button type="button" class="btn-secondary !text-xs mt-2" :disabled="simulating" @click="simulate">
-          {{ simulating ? 'Calculando...' : 'Simular' }}
-        </button>
-        <div v-if="simResult" class="mt-3 text-xs space-y-1 bg-primary/5 border border-primary/10 rounded-lg p-2">
-          <p><strong>{{ simResult.ciclo_nombre }}</strong> — {{ simResult.mes_facturacion }}</p>
-          <p>Generación: {{ fmt(simResult.fecha_generacion) }}</p>
-          <p>Periodo: {{ simResult.periodo_label }}</p>
-        </div>
-      </div>
-    </template>
+      </section>
+    </div>
 
     <Teleport to="body">
       <div v-if="createModalOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4" @click.self="closeCreateModal">
@@ -946,35 +1136,203 @@ onMounted(load)
 .badge-primary { @apply bg-primary-50 text-primary border border-primary-200; }
 .badge-neutral { @apply bg-gray-50 text-gray-600 border border-gray-100; }
 .badge-green { @apply bg-green-50 text-green-700 border border-green-200; }
+.badge-red { @apply bg-red-50 text-red-700 border border-red-100; }
 .badge-inactive { @apply bg-red-50 text-red-700 border border-red-200 font-semibold; }
-.config-grid { @apply grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-3 gap-y-2; }
-.config-toggle { @apply min-w-0; }
-.toggle-row { @apply flex items-center gap-2 text-xs text-gray-700 h-[34px]; }
-.cycle-card {
-  @apply rounded-2xl overflow-hidden;
-  background-color: var(--surface-card);
-  border: 1px solid var(--border-card);
-  box-shadow: var(--shadow-card);
+
+/*
+ * billing-panel: mismo look que tech-panel, pero SIN height/max-height/overflow
+ * del CSS global NOC (que aplastaba el detalle del ciclo).
+ */
+.billing-maestro.tech-module {
+  display: block !important;
+  min-height: auto !important;
+  height: auto !important;
+  overflow: visible !important;
 }
-.cycle-card--inactive {
-  @apply border-gray-200 shadow-none;
-  background-color: #f8fafc;
+
+.billing-maestro__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: 0 0.125rem 1.5rem;
+  height: auto;
+  min-height: auto;
 }
-.cycle-card--inactive .card-header-go__title {
-  @apply text-gray-600;
+
+.billing-top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.875rem;
+  align-items: stretch;
 }
-.cycle-card--inactive .cycle-form-fieldset:disabled {
-  @apply opacity-90;
+
+.billing-top-row > .billing-panel {
+  min-width: 0;
+  height: 100%;
 }
-.cycle-card__body {
-  @apply p-4;
+
+.billing-control-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
 }
+
+@media (max-width: 900px) {
+  .billing-top-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.billing-panel {
+  display: block;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  overflow: visible;
+  background: var(--tech-surface, #fff);
+  border: 1px solid var(--tech-border, #e5e7eb);
+  border-radius: var(--tech-radius, 0.75rem);
+  box-shadow: var(--tech-shadow-panel, 0 1px 3px rgba(15, 23, 42, 0.08));
+}
+
+.billing-panel::before {
+  content: '';
+  display: block;
+  height: 3px;
+  background: linear-gradient(90deg, var(--tech-primary-deep, #0a2d6b) 0%, var(--tech-primary, #2563eb) 55%, var(--tech-cyan, #06b6d4) 100%);
+  border-radius: var(--tech-radius, 0.75rem) var(--tech-radius, 0.75rem) 0 0;
+}
+
+.billing-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.55rem 0.85rem;
+  background: linear-gradient(180deg, var(--go-primary-soft, #e8f1ff) 0%, color-mix(in srgb, var(--go-primary-soft, #e8f1ff) 70%, white) 100%);
+  border-bottom: 1px solid var(--tech-border, #e5e7eb);
+}
+
+.billing-panel__title {
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--tech-primary-deep, #0a2d6b);
+}
+
+.billing-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.billing-panel__body {
+  display: block;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  overflow: visible;
+  padding: 0.85rem;
+  background: var(--tech-surface, #fff);
+}
+
+.billing-detail-panel,
+.billing-detail-body,
+.billing-detail-form {
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  overflow: visible;
+}
+
+.billing-detail-empty {
+  min-height: 4.5rem;
+}
+
+.billing-detail-form {
+  display: block;
+  width: 100%;
+}
+
+.billing-detail-form .cycle-form-grid {
+  margin-bottom: 0.75rem;
+}
+
+.billing-detail-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-top: 0.75rem;
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--tech-border, #e5e7eb);
+}
+
+.tech-module__feedback {
+  margin-bottom: 0.75rem;
+  border-radius: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.8125rem;
+}
+
+.tech-module__feedback--error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.tech-module__feedback--warn {
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.billing-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.billing-panel-sub {
+  margin: 0.15rem 0 0;
+  font-size: 0.75rem;
+  color: #6b7280;
+  line-height: 1.35;
+}
+
+.billing-politica-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.billing-politica-field {
+  min-width: 12rem;
+  max-width: 16rem;
+}
+
+.billing-cycle-row {
+  cursor: pointer;
+}
+
+.billing-cycles-table :deep(.tech-row--selected td) {
+  background: color-mix(in srgb, var(--go-primary, #2563eb) 10%, white);
+}
+
 .cycle-inactive-banner {
   @apply mb-3 rounded-lg border border-red-100 bg-red-50/80 px-3 py-2 text-[11px] leading-snug text-red-800;
 }
+
 .cycle-form-fieldset:disabled .bill-label {
   @apply text-gray-500;
 }
+
 .cycle-form-fieldset:disabled .input,
 .cycle-form-fieldset:disabled select,
 .cycle-form-fieldset:disabled input[type='time'],
@@ -982,7 +1340,44 @@ onMounted(load)
 .cycle-form-fieldset:disabled input[type='text'] {
   @apply cursor-not-allowed bg-gray-100/90 border-gray-200 text-gray-600;
 }
+
 .cycle-form-grid {
   @apply grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-x-3 gap-y-2;
+}
+
+.billing-preview-compact {
+  margin-top: 0.75rem;
+}
+
+.billing-preview-compact :deep(.cycle-summary-grid) {
+  gap: 8px;
+  margin-top: 0.5rem;
+}
+
+.billing-sim-panel {
+  max-width: 40rem;
+}
+
+.billing-sim-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 0.9fr) auto;
+  gap: 0.75rem;
+  align-items: end;
+}
+
+@media (max-width: 720px) {
+  .billing-sim-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.billing-sim-result {
+  margin-top: 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  background: color-mix(in srgb, var(--go-primary, #2563eb) 6%, white);
+  border: 1px solid color-mix(in srgb, var(--go-primary, #2563eb) 14%, #e5e7eb);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.7rem;
 }
 </style>

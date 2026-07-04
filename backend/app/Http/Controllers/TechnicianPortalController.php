@@ -359,6 +359,37 @@ class TechnicianPortalController extends Controller
         return response()->json($result);
     }
 
+    public function verificarPreinstalacion(Request $request, Client $client): JsonResponse
+    {
+        $validated = $request->validate([
+            'sn' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        try {
+            $result = $this->installService->verificarPreinstalacion(
+                $client,
+                $request->user(),
+                $validated['sn'] ?? null,
+                $request->boolean('poll_rx'),
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
+    public function desvincularOnu(Request $request, Client $client): JsonResponse
+    {
+        try {
+            $result = $this->installService->desvincularOnuPreinstalacion($client, $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($result);
+    }
+
     public function estadoPreinstalacion(Request $request, Client $client): JsonResponse
     {
         try {

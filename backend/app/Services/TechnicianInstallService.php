@@ -56,19 +56,16 @@ class TechnicianInstallService
 
         if ($installation) {
             $sn = trim((string) ($installation->smartolt_sn ?? ''));
-            if ($sn !== '') {
+            if ($sn !== '' && $installation->smartolt_authorized_at !== null) {
                 $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
                 $installation = $installation->fresh();
-            }
 
-            if ($installation->smartolt_authorized_at === null) {
-                $this->reconcileGhostSmartoltLink($installation);
-                $installation = $installation->fresh();
-
-                if ($sn !== '') {
-                    $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                if ($this->reconcileGhostSmartoltLink($installation)) {
                     $installation = $installation->fresh();
                 }
+            } elseif ($sn !== '' && $installation->smartolt_authorized_at === null) {
+                $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
+                $installation = $installation->fresh();
             }
         }
         $fase = $this->resolveFaseMovil($client, $installation);
@@ -124,7 +121,7 @@ class TechnicianInstallService
 
         $scanned = OnuSerialNormalizer::primary($scanned);
 
-        $onu = $this->smartoltPortal->findOnuBySnForInstall($scanned, true);
+        $onu = $this->resolveOnuLookupForInstall($scanned);
         if ($onu === null) {
             return [
                 'found'         => false,
@@ -135,6 +132,25 @@ class TechnicianInstallService
             ];
         }
 
+        return $this->buildInstallPreviewFromOnu($client, $scanned, $onu);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function resolveOnuLookupForInstall(string $scanned): ?array
+    {
+        $onu = $this->smartoltPortal->findOnuBySnForInstall($scanned, false);
+
+        return $onu ?? $this->smartoltPortal->findOnuBySnForInstall($scanned, true);
+    }
+
+    /**
+     * @param  array<string, mixed>  $onu
+     * @return array<string, mixed>
+     */
+    private function buildInstallPreviewFromOnu(Client $client, string $scanned, array $onu): array
+    {
         $canonicalSn = strtoupper(trim((string) ($onu['sn'] ?? OnuSerialNormalizer::primary($scanned))));
         $linkedSn = strtoupper(trim((string) ($client->installations()->latest('id')->first()?->smartolt_sn ?? '')));
         $matchesLinked = $linkedSn !== '' && OnuSerialNormalizer::matches($linkedSn, $canonicalSn);
@@ -348,28 +364,28 @@ class TechnicianInstallService
             throw new RuntimeException('Ingrese o escanee el número de serie de la ONU.');
         }
 
-        $preview = $this->previewOnu($client, $technician, $scanned);
-        if (! ($preview['found'] ?? false)) {
-            throw new RuntimeException($preview['message'] ?? 'ONU no encontrada en SmartOLT.');
-        }
-
-        $onu = $this->smartoltPortal->findOnuBySnForInstall($scanned, true);
+        $onu = $this->resolveOnuLookupForInstall(OnuSerialNormalizer::primary($scanned));
         if ($onu === null) {
             throw new RuntimeException('ONU no encontrada en SmartOLT.');
+        }
+
+        $preview = $this->buildInstallPreviewFromOnu($client, $scanned, $onu);
+        if (! ($preview['found'] ?? false)) {
+            throw new RuntimeException($preview['message'] ?? 'ONU no encontrada en SmartOLT.');
         }
 
         $this->ensureInstallationStarted($client, $installation, $technician);
         $installation = $installation->fresh();
 
         try {
-            $this->ensureOnuLinked($installation, $onu, $scanned);
+            $this->ensureOnuLinked($installation, $onu, $scanned, trustResolvedOnu: true);
         } catch (RuntimeException $e) {
             throw new TechnicianInstallException($e->getMessage(), 'vincular_onu');
         }
 
         $installation = $installation->fresh(['client']);
 
-        if ($this->needsSmartoltAuthorization($installation)) {
+        if ($this->needsSmartoltAuthorization($installation, $onu)) {
             try {
                 $oltId = (string) ($installation->smartolt_olt_id ?? $onu['olt_id'] ?? '');
                 $onuType = (string) ($onu['onu_type'] ?? $installation->smartolt_onu_type ?? '');
@@ -378,6 +394,7 @@ class TechnicianInstallService
                 $authorizeResult = $this->smartolt->authorizeOnu($installation, [
                     'authorization_preset_id' => $preset['id'],
                     'skip_side_effects'       => true,
+                    'known_pending'           => $this->extractKnownPendingOnu($onu),
                 ]);
 
                 if (! ($authorizeResult['success'] ?? false)
@@ -1113,13 +1130,21 @@ class TechnicianInstallService
     /**
      * @param  array<string, mixed>  $onu
      */
-    private function ensureOnuLinked(Installation $installation, array $onu, string $scannedSn): void
-    {
+    private function ensureOnuLinked(
+        Installation $installation,
+        array $onu,
+        string $scannedSn,
+        bool $trustResolvedOnu = false,
+    ): void {
         $canonicalSn = strtoupper(trim((string) ($onu['sn'] ?? OnuSerialNormalizer::primary($scannedSn))));
         $currentSn = strtoupper(trim((string) ($installation->smartolt_sn ?? '')));
 
         if ($currentSn !== '' && OnuSerialNormalizer::matches($currentSn, $canonicalSn)) {
-            if ($this->smartoltPortal->findConfiguredOnuBySn($canonicalSn, true) !== null) {
+            if ($trustResolvedOnu) {
+                return;
+            }
+
+            if ($this->smartoltPortal->findConfiguredOnuBySn($canonicalSn, false) !== null) {
                 if ($installation->smartolt_authorized_at === null) {
                     $this->syncSmartoltAuthorizationIfAlreadyDone($installation);
                 }
@@ -1127,7 +1152,7 @@ class TechnicianInstallService
                 return;
             }
 
-            if ($this->smartoltPortal->findPendingOnuBySn($canonicalSn, true) !== null) {
+            if ($this->smartoltPortal->findPendingOnuBySn($canonicalSn, false) !== null) {
                 if ($installation->smartolt_authorized_at === null) {
                     $installation->update([
                         'smartolt_status'                 => 'pendiente',
@@ -1163,7 +1188,7 @@ class TechnicianInstallService
             'pon_type'          => (string) ($onu['pon_type'] ?? 'gpon'),
             'onu_type'          => $onu['onu_type'] ?? null,
             'skip_side_effects' => true,
-        ]);
+        ], $onu);
 
         if (! ($result['success'] ?? true)) {
             throw new RuntimeException($result['message'] ?? 'No se pudo vincular la ONU.');
@@ -1217,7 +1242,7 @@ class TechnicianInstallService
         $installation->update(['wizard_data' => $wizard]);
     }
 
-    private function needsSmartoltAuthorization(Installation $installation): bool
+    private function needsSmartoltAuthorization(Installation $installation, ?array $resolvedOnu = null): bool
     {
         if ($installation->smartolt_authorized_at === null) {
             return true;
@@ -1228,7 +1253,28 @@ class TechnicianInstallService
             return false;
         }
 
-        return $this->smartoltPortal->findPendingOnuBySn($sn, true) !== null;
+        if ($resolvedOnu !== null && ($resolvedOnu['already_authorized'] ?? false) === true) {
+            return false;
+        }
+
+        return $this->smartoltPortal->findPendingOnuBySn($sn, false) !== null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $onu
+     * @return array<string, mixed>|null
+     */
+    private function extractKnownPendingOnu(array $onu): ?array
+    {
+        if (($onu['already_authorized'] ?? false) === true) {
+            return null;
+        }
+
+        if (($onu['lookup_source'] ?? '') === 'pending') {
+            return $onu;
+        }
+
+        return null;
     }
 
     /**
@@ -1307,9 +1353,11 @@ class TechnicianInstallService
             return false;
         }
 
-        $onu = $this->smartoltPortal->findOnuBySnForInstall($scanned, true);
+        $onu = $this->resolveOnuLookupForInstall(OnuSerialNormalizer::primary($scanned));
         if ($onu === null) {
-            $this->reconcileGhostSmartoltLink($installation->fresh());
+            if ($installation->smartolt_authorized_at !== null) {
+                $this->reconcileGhostSmartoltLink($installation->fresh());
+            }
 
             return false;
         }
@@ -1319,7 +1367,7 @@ class TechnicianInstallService
         }
 
         try {
-            $this->ensureOnuLinked($installation->fresh(), $onu, $scanned);
+            $this->ensureOnuLinked($installation->fresh(), $onu, $scanned, trustResolvedOnu: true);
         } catch (RuntimeException) {
             // Si ya está vinculada con otro estado, intentar solo sincronizar autorización.
         }
@@ -1390,17 +1438,17 @@ class TechnicianInstallService
         $configured = $this->smartoltPortal->findConfiguredOnuBySnLive($sn, $oltId, $board, $port);
 
         if ($configured === null) {
-            if ($installation->smartolt_authorized_at !== null) {
-                return true;
+            if ($this->smartoltPortal->findPendingOnuBySn($sn, false) !== null) {
+                return $installation->smartolt_authorized_at !== null;
             }
 
-            if ($this->smartoltPortal->findPendingOnuBySn($sn, true) !== null) {
+            if ($installation->smartolt_authorized_at !== null) {
+                $this->reconcileGhostSmartoltLink($installation->fresh());
+
                 return false;
             }
 
-            if ($installation->smartolt_authorized_at === null) {
-                $this->reconcileGhostSmartoltLink($installation->fresh());
-            }
+            $this->reconcileGhostSmartoltLink($installation->fresh());
 
             return false;
         }
@@ -1461,11 +1509,7 @@ class TechnicianInstallService
             return false;
         }
 
-        if ($this->smartoltPortal->findPendingOnuBySn($sn, true) !== null) {
-            if ($installation->smartolt_authorized_at !== null) {
-                return false;
-            }
-
+        if ($this->smartoltPortal->findPendingOnuBySn($sn, false) !== null) {
             return false;
         }
 

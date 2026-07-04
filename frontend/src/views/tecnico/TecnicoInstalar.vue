@@ -11,6 +11,14 @@ import {
   pollUntil,
   verifyPreinstalacionReady,
 } from '@/composables/useTecnicoInstallRecovery'
+import { useSimulatedProgress } from '@/composables/useSimulatedProgress'
+import InstalacionProgressBar from '@/components/tecnico/InstalacionProgressBar.vue'
+
+const PREINSTALL_LABELS = [
+  'Vinculando ONU…',
+  'Autorizando en SmartOLT…',
+  'Verificando registro…',
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -37,6 +45,17 @@ const verifyPending = ref(false)
 const verifying = ref(false)
 const fasePayload = ref(null)
 const desvinculando = ref(false)
+const preinstallSuccessVisible = ref(false)
+
+const {
+  progress: preinstallProgress,
+  label: preinstallProgressLabel,
+  isRunning: preinstallProgressRunning,
+  start: startPreinstallProgress,
+  rotateLabels: rotatePreinstallLabels,
+  complete: completePreinstallProgress,
+  reset: resetPreinstallProgress,
+} = useSimulatedProgress({ estimatedMs: 55_000, capPercent: 85 })
 
 const linkedPreinst = computed(() => {
   const pre = fasePayload.value?.preinstalacion
@@ -338,9 +357,14 @@ async function preinstalar() {
   if (!preview.value?.found || !preview.value?.normalized_sn || preinstalling.value) return
 
   preinstalling.value = true
-  preinstallPhase.value = 'Autorizando en SmartOLT…'
+  preinstallPhase.value = PREINSTALL_LABELS[0]
   previewError.value = ''
   verifyPending.value = false
+  preinstallSuccessVisible.value = false
+  resetPreinstallProgress()
+  startPreinstallProgress(PREINSTALL_LABELS[0])
+  rotatePreinstallLabels(PREINSTALL_LABELS)
+
   try {
     const sn = preview.value.normalized_sn || preview.value.scanned_sn
     const { data: res } = await tecnicoInstalacion.preinstalar(clientId.value, sn)
@@ -353,6 +377,9 @@ async function preinstalar() {
       return
     }
 
+    await completePreinstallProgress()
+    preinstallSuccessVisible.value = true
+    await new Promise((resolve) => setTimeout(resolve, 1200))
     await goToFase3(res?.data ?? null)
   } catch (e) {
     if (await recoverPreinstalacion({ showProgress: true })) return
@@ -366,6 +393,9 @@ async function preinstalar() {
   } finally {
     preinstalling.value = false
     preinstallPhase.value = ''
+    if (!preinstallSuccessVisible.value) {
+      resetPreinstallProgress()
+    }
   }
 }
 
@@ -563,13 +593,24 @@ onBeforeUnmount(stopScanner)
               <div><span>PON</span><p>{{ preview.onu?.board ?? '—' }} / {{ preview.onu?.port ?? '—' }}</p></div>
             </div>
 
+            <InstalacionProgressBar
+              :visible="preinstalling || preinstallProgressRunning"
+              :progress="preinstallProgress"
+              :label="preinstallProgressLabel || preinstallPhase"
+              variant="preinstalar"
+            />
+
+            <div v-if="preinstallSuccessVisible" class="inst-fase-success-flash">
+              ONU registrada en SmartOLT
+            </div>
+
             <button
               type="button"
               class="inst-fase-cta"
               :disabled="preinstalling"
               @click="preinstalar"
             >
-              {{ preinstalling ? (preinstallPhase || 'Registrando…') : 'Preinstalar en SmartOLT' }}
+              {{ preinstalling ? (preinstallProgressLabel || preinstallPhase || 'Registrando…') : 'Preinstalar en SmartOLT' }}
             </button>
           </div>
         </section>

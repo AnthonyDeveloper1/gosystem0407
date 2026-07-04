@@ -16,6 +16,15 @@ import {
   verifyInstallationCompleted,
   verifyPreinstalacionReady,
 } from '@/composables/useTecnicoInstallRecovery'
+import { useSimulatedProgress } from '@/composables/useSimulatedProgress'
+import InstalacionProgressBar from '@/components/tecnico/InstalacionProgressBar.vue'
+
+const FINALIZE_LABELS = [
+  'Validando potencia…',
+  'Registrando PPPoE en MikroTik…',
+  'Configurando ONU vía TR069…',
+  'Activando servicio…',
+]
 
 const route = useRoute()
 const router = useRouter()
@@ -41,6 +50,25 @@ const routerPhotoUploading = ref(false)
 const routerPhotoDone = ref(false)
 const verifyPending = ref(false)
 const verifying = ref(false)
+
+const {
+  progress: rxProgress,
+  label: rxProgressLabel,
+  isRunning: rxProgressRunning,
+  start: startRxProgress,
+  complete: completeRxProgress,
+  reset: resetRxProgress,
+} = useSimulatedProgress({ estimatedMs: 25_000, capPercent: 85 })
+
+const {
+  progress: finalizeProgress,
+  label: finalizeProgressLabel,
+  isRunning: finalizeProgressRunning,
+  start: startFinalizeProgress,
+  rotateLabels: rotateFinalizeLabels,
+  complete: completeFinalizeProgress,
+  reset: resetFinalizeProgress,
+} = useSimulatedProgress({ estimatedMs: 80_000, capPercent: 85 })
 
 const rxSignal = computed(() => preinst.value?.rx_signal ?? null)
 const canFinalize = computed(() => Boolean(preinst.value?.can_finalize) && !finalizing.value)
@@ -200,8 +228,12 @@ async function load() {
 }
 
 async function refreshPotencia(showSpinner = true) {
-  if (showSpinner) refreshing.value = true
-  if (showSpinner) error.value = ''
+  if (showSpinner) {
+    refreshing.value = true
+    error.value = ''
+    resetRxProgress()
+    startRxProgress('Consultando SmartOLT…')
+  }
   try {
     const { data: res } = await tecnicoInstalacion.preinstalacion(clientId.value, { poll: false })
     if (res?.data) {
@@ -209,6 +241,9 @@ async function refreshPotencia(showSpinner = true) {
     }
     if (res?.message && showSpinner) {
       goToast.info(res.message)
+    }
+    if (showSpinner) {
+      await completeRxProgress()
     }
   } catch (e) {
     const msg = e.response?.data?.message ?? 'No se pudo actualizar la lectura de potencia.'
@@ -222,7 +257,10 @@ async function refreshPotencia(showSpinner = true) {
       error.value = `${msg} Se muestra la última lectura guardada.`
     }
   } finally {
-    refreshing.value = false
+    if (showSpinner) {
+      refreshing.value = false
+      resetRxProgress()
+    }
   }
 }
 
@@ -290,9 +328,13 @@ async function finalizar() {
   error.value = ''
   installMessage.value = ''
   installSummary.value = []
+  resetFinalizeProgress()
+  startFinalizeProgress(FINALIZE_LABELS[0])
+  rotateFinalizeLabels(FINALIZE_LABELS)
 
   try {
     const { data: res } = await tecnicoInstalacion.finalizar(clientId.value)
+    await completeFinalizeProgress()
     await applyCompletedInstall(
       res.message ?? 'Instalación realizada correctamente.',
       res,
@@ -316,6 +358,7 @@ async function finalizar() {
     error.value = e.response?.data?.message ?? 'No se pudo terminar la instalación.'
   } finally {
     finalizing.value = false
+    resetFinalizeProgress()
   }
 }
 
@@ -502,6 +545,13 @@ onMounted(load)
             </button>
           </div>
 
+          <InstalacionProgressBar
+            :visible="refreshing || rxProgressRunning"
+            :progress="rxProgress"
+            :label="rxProgressLabel || 'Consultando SmartOLT…'"
+            variant="potencia"
+          />
+
           <div
             v-if="rxSignal?.display || rxSignal?.onu?.has_reading || rxSignal?.olt?.has_reading"
             class="inst-fase-rx"
@@ -592,13 +642,20 @@ onMounted(load)
       </div>
 
       <template v-else-if="!isCompleted && !installSuccess">
+        <InstalacionProgressBar
+          :visible="finalizing || finalizeProgressRunning"
+          :progress="finalizeProgress"
+          :label="finalizeProgressLabel || 'Terminando instalación…'"
+          variant="finalizar"
+        />
+
         <button
           type="button"
           class="inst-fase-cta"
-          :disabled="!canFinalize"
+          :disabled="!canFinalize || finalizing"
           @click="finalizar"
         >
-          {{ finalizing ? 'Terminando…' : 'Terminar instalación' }}
+          {{ finalizing ? (finalizeProgressLabel || 'Terminando…') : 'Terminar instalación' }}
         </button>
       </template>
     </template>
